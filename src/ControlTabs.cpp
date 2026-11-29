@@ -3,10 +3,6 @@
 #include <dinput.h>
 #include <cstring>
 
-namespace {
-int visibleTabs;
-char currentName[128];
-
 int VirtualPadSlot(int index) {
     if (index < 0 || index >= 2) return -1;
     auto device = reinterpret_cast<IDirectInputDevice8A* const*>(0x71D89C)[index];
@@ -17,6 +13,10 @@ int VirtualPadSlot(int index) {
     const GUID virtualId = {0x58494E50, 0, 0, {slot}};
     return slot < 2 && IsEqualGUID(info.guidInstance, virtualId) ? slot : -1;
 }
+
+namespace {
+int visibleTabs;
+char currentName[128];
 
 // 0x413AF1 visits all six binding records, including disconnected devices.
 // Keep the original per-record index so remaps go to the correct profile.

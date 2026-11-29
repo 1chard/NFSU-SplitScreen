@@ -1,4 +1,5 @@
 #include "SplitControlState.h"
+#include "ControllerPresetMap.h"
 #include <array>
 #include <cstdio>
 
@@ -59,4 +60,24 @@ int main() {
         if (!pause.AcceptRequest(other)) return 1;
     }
     puts("P1/P2 pause ownership, menu input, simultaneous pause and release after resume passed");
+
+    using namespace ControllerPreset;
+    alignas(int) uint8_t config[0x270]{};
+    auto* bindings = Bindings(config);
+    bindings[0] = ChangeCamera;
+    bindings[32] = 20;
+    ApplyControllerPreset(config, 0);
+    if (bindings[0] != ChangeCamera) return 1;
+    ApplyControllerPreset(config, 1);
+    if (bindings[A] != Throttle || bindings[RightTrigger] != ShiftUp || Enabled(config)[combined]) return 1;
+    Signs(config)[gas] = 2;
+    Enabled(config)[combined] = Enabled(config)[combined + 1] = 1;
+    RemoveLegacyPresetStickPedals(config);
+    if (Enabled(config)[combined] || Enabled(config)[combined + 1] || bindings[A] != Throttle) return 1;
+    Enabled(config)[combined] = Enabled(config)[combined + 1] = 1;
+    RemoveLegacyPresetStickPedals(config);
+    if (!Enabled(config)[combined]) return 1; // An ordinary manual bind survives.
+    ApplyControllerPreset(config, 3);
+    if (Enabled(config)[combined] || !Enabled(config)[gas] || !Enabled(config)[brake] || bindings[32] != 20) return 1;
+    puts("Controller defaults and legacy stick migration passed");
 }

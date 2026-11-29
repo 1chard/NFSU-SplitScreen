@@ -77,6 +77,7 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(p2.rgbButtons[1] && !p2.rgbButtons[0] && p2.lX > 9000);
     CHECK(p1.lX == -10000 && p1.lY < -9000 && p1.lRx > 3700);
     CHECK(p1.rgbButtons[0] && !p1.rgbButtons[1] && p1.rgdwPOV[0] == 0);
+    CHECK(p1.rgbButtons[10] && p1.rgbButtons[11] && !p2.rgbButtons[10] && !p2.rgbButtons[11]);
     CHECK(p1.lRy == 0);
     CHECK(p1.lZ < -4900 && p1.rglSlider[0] == 10000 && p1.rglSlider[1] == -40);
     XINPUT_STATE splitP1{}, splitP2{};

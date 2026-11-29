@@ -39,6 +39,19 @@ motor commands over USB or Bluetooth.
 
 Edit `scripts/NFSUSplitScreen.ini` with the game closed.
 
+Choose a gamepad layout with `DefaultControllerPreset` in `[INPUT]`.
+
+| Value | Layout | How it drives |
+| --- | --- | --- |
+| `0` | PC Original | Uses Underground's original PC bindings. They vary by device and can feel unintuitive on modern gamepads. |
+| `1` | PS2 Type 1 | Accelerate with **Cross (A on Xbox)** and brake with **Square (X on Xbox)**. |
+| `2` | Xbox Type 1 | Accelerate with **RT/R2** and brake with **LT/L2**. Shift up with **X/Square**, the left face button, and shift down with **Y/Triangle**, the top face button. **LB** takes the place of White and **RB** takes the place of Black. |
+| `3` | PS2 Type 3 (default) | Accelerate with **RT/R2** and brake with **LT/L2**. Shift up with **RB/R1** and down with **LB/L1**. The trigger and bumper layout is closer to modern racing games. |
+
+The game uses these presets when it creates a gamepad mapping or when you
+choose **Restore Defaults** on that gamepad's tab. Saved bindings take
+precedence, so changing the setting leaves your existing profiles intact.
+
 | Section | Key | Default | Effect |
 | --- | --- | --- | --- |
 | `[MAIN]` | `Debug` | `0` | Set to `1` to write startup and input diagnostics to `scripts/NFSUSplitScreen.log`. |

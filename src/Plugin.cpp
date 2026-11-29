@@ -11,6 +11,7 @@
 #include "SplitRace.h"
 #include "SplitControls.h"
 #include "ControlTabs.h"
+#include "ControllerPresets.h"
 #include "SplitCountdown.h"
 #include "SplitGarage.h"
 #include "GameRumble.h"
@@ -79,6 +80,8 @@ void Install(HMODULE self) {
     if (reinterpret_cast<uintptr_t>(base) != 0x400000) return;
     InstallGameRumble(Log);
     InstallControlTabs(Log);
+    const int preset = GetPrivateProfileIntW(L"INPUT", L"DefaultControllerPreset", 3, ini);
+    InstallControllerPresets(preset, Log);
     if (InstallSplitRace(Log) && InstallSplitControls(Log) && InstallSplitGarage(Log) &&
         InstallSplitCountdown(Log) && InstallSplitMenu(Log)) {
         splitModule = self;

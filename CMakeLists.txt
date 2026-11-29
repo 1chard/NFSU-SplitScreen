@@ -22,7 +22,7 @@ add_library(pads STATIC src/XInputDevices.cpp src/WsfCamera.cpp src/SonyDisplayN
 target_include_directories(pads PUBLIC src "${u2_SOURCE_DIR}/src")
 target_compile_features(pads PUBLIC cxx_std_17)
 target_link_libraries(pads PUBLIC opus user32 hid setupapi cfgmgr32 ole32 winmm dxguid)
-add_library(NFSUSplitScreen MODULE src/SplitResources.cpp src/SplitResources.rc src/Plugin.cpp src/SplitMenu.cpp src/SplitGarage.cpp src/SplitControls.cpp src/SplitCountdown.cpp src/ControlTabs.cpp src/GameRumble.cpp)
+add_library(NFSUSplitScreen MODULE src/SplitResources.cpp src/SplitResources.rc src/Plugin.cpp src/SplitMenu.cpp src/SplitGarage.cpp src/SplitControls.cpp src/SplitCountdown.cpp src/ControlTabs.cpp src/ControllerPresets.cpp src/GameRumble.cpp)
 option(NFSU_SPLIT_QA "Enable synthetic second pad for local integration tests" OFF)
 if(NFSU_SPLIT_QA)
   target_compile_definitions(pads PRIVATE NFSU_SPLIT_QA)

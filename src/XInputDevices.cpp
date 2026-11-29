@@ -299,7 +299,7 @@ struct PadObject {
     const GUID* guid;
     const char* name;
 };
-constexpr int kButtons = 10;
+constexpr int kButtons = 12;
 constexpr int kAxes = 7;
 const DWORD axisOffsets[kAxes] = {DIJOFS_X, DIJOFS_Y, DIJOFS_Z, DIJOFS_RX, DIJOFS_RY, DIJOFS_SLIDER(0), DIJOFS_SLIDER(1)};
 const PadObject kObjects[] = {
@@ -321,6 +321,8 @@ const PadObject kObjects[] = {
     {0x37, DIDFT_PSHBUTTON | DIDFT_MAKEINSTANCE(7), &kGuidButton, "Start"},
     {0x38, DIDFT_PSHBUTTON | DIDFT_MAKEINSTANCE(8), &kGuidButton, "Left Stick"},
     {0x39, DIDFT_PSHBUTTON | DIDFT_MAKEINSTANCE(9), &kGuidButton, "Right Stick"},
+    {0x3A, DIDFT_PSHBUTTON | DIDFT_MAKEINSTANCE(10), &kGuidButton, "LT/L2"},
+    {0x3B, DIDFT_PSHBUTTON | DIDFT_MAKEINSTANCE(11), &kGuidButton, "RT/R2"},
 };
 
 void FillObject(DIDEVICEOBJECTINSTANCEA* o, const PadObject& src) {
@@ -365,9 +367,11 @@ public:
         js->lRy = Scale(-s.thumbRY - 1, 32768, range_[4][0], range_[4][1]);
         js->rgdwPOV[0] = PovFromDpad(s.buttons);
         js->rgdwPOV[1] = js->rgdwPOV[2] = js->rgdwPOV[3] = 0xFFFFFFFF;
-        static const WORD order[kButtons] = {XB_A, XB_B, XB_X, XB_Y, XB_LB, XB_RB, XB_BACK, XB_START, XB_LTHUMB, XB_RTHUMB};
-        for (int b = 0; b < kButtons; ++b)
+        static const WORD order[] = {XB_A, XB_B, XB_X, XB_Y, XB_LB, XB_RB, XB_BACK, XB_START, XB_LTHUMB, XB_RTHUMB};
+        for (int b = 0; b < 10; ++b)
             js->rgbButtons[b] = (s.buttons & order[b]) ? 0x80 : 0;
+        js->rgbButtons[10] = s.leftTrigger > triggerDeadZone ? 0x80 : 0;
+        js->rgbButtons[11] = s.rightTrigger > triggerDeadZone ? 0x80 : 0;
     }
 
     // IUnknown
