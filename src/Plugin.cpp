@@ -13,6 +13,7 @@
 #include "ControlTabs.h"
 #include "SplitCountdown.h"
 #include "SplitGarage.h"
+#include "GameRumble.h"
 
 namespace {
 wchar_t logPath[MAX_PATH];
@@ -76,6 +77,7 @@ void Install(HMODULE self) {
     }
     Log("Underground 1 input adapter installed");
     if (reinterpret_cast<uintptr_t>(base) != 0x400000) return;
+    InstallGameRumble(Log);
     InstallControlTabs(Log);
     if (InstallSplitRace(Log) && InstallSplitControls(Log) && InstallSplitGarage(Log) &&
         InstallSplitCountdown(Log) && InstallSplitMenu(Log)) {

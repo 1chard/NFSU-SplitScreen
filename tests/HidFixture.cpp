@@ -10,6 +10,15 @@ bool TestSonyReports() {
         for (bool usb : {true, false}) {
             slot.ds4 = ds4;
             slot.usb = usb;
+            slot.outLen = usb ? 64 : 78;
+            DsOutput motors{};
+            motors.largeMotor = 193;
+            motors.smallMotor = 100;
+            uint8_t output[78]{};
+            BuildReport(&slot, motors, false, output, 0);
+            const int motorOffset = ds4 ? (usb ? 4 : 6) : (usb ? 3 : 5);
+            passed &= output[motorOffset] == (ds4 ? 100 : 50) &&
+                      output[motorOffset + 1] == 193;
             slot.have = false;
             uint8_t report[78] = {};
             report[0] = usb ? 0x01 : ds4 ? 0x11 : 0x31;

@@ -1,6 +1,6 @@
 // Use the same WGI object that supplies this slot's input, including when
 // two identical gamepads are connected. The upstream backend owns its refs.
-#include "XboxWgi.cpp"
+#include "./XboxWgi.cpp"
 #include <wrl/client.h>
 
 bool ReadWgiDisplayName(int pad, char* name, size_t capacity) {

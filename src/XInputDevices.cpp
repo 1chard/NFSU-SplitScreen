@@ -28,6 +28,7 @@
 
 bool ReadWgiDisplayName(int pad, char* name, size_t capacity);
 const char* SonyDisplayName(int index);
+void SetSonyMotors(int index, BYTE low, BYTE high);
 
 namespace {
 
@@ -40,6 +41,8 @@ struct XPadState {
 };
 typedef DWORD(WINAPI* XInputGetStateFn)(DWORD, XPadState*);
 XInputGetStateFn g_xinputGetState;
+using SetXInputMotors = DWORD(WINAPI*)(DWORD, XINPUT_VIBRATION*);
+SetXInputMotors g_xinputSetState;
 
 PadLog g_log;
 bool g_nativeSony;
@@ -88,10 +91,12 @@ DWORD GetPad(int pad, XPadState* s) {
     return g_xinputGetState && pad < kRealPads ? g_xinputGetState(pad, s) : ERROR_DEVICE_NOT_CONNECTED;
 }
 
+constexpr int stickDeadZone = 12000, triggerDeadZone = 30;
+
 bool PadActive(const XPadState& s) {
-    const int dz = 12000;
-    return s.buttons || s.leftTrigger > 30 || s.rightTrigger > 30 || abs(s.thumbLX) > dz || abs(s.thumbLY) > dz ||
-           abs(s.thumbRX) > dz || abs(s.thumbRY) > dz;
+    return s.buttons || s.leftTrigger > triggerDeadZone || s.rightTrigger > triggerDeadZone ||
+           abs(s.thumbLX) > stickDeadZone || abs(s.thumbLY) > stickDeadZone ||
+           abs(s.thumbRX) > stickDeadZone || abs(s.thumbRY) > stickDeadZone;
 }
 
 // Instance GUID {58494E50-0000-0000-xxxx-000000000000} ("XINP") carries the XInput user index in Data4[0].
@@ -116,6 +121,63 @@ int VisibleSlots() {
 
 // Both U1 slots are enumerated at startup. Route them by the first intentional input.
 int g_owner[kVirtualDevices] = {-1, -1};
+int lastSoloSlot = -1;
+
+// Remember the last meaningful position so slow movement counts too. The
+// smaller release threshold prevents drift near the dead zone from switching
+// the rumble destination back and forth.
+bool AxisMoved(int value, int& previous, int deadZone, int step) {
+    if (abs(value) <= deadZone - step) previous = 0;
+    if (abs(value) <= deadZone || (previous && abs(value - previous) < step)) return false;
+    previous = value;
+    return true;
+}
+
+struct PhysicalActivity {
+    WORD buttons;
+    int lt, rt, lx, ly, rx, ry;
+
+    bool Update(const XPadState& pad) {
+        bool used = (pad.buttons & ~buttons) != 0;
+        buttons = pad.buttons;
+        used |= AxisMoved(pad.leftTrigger, lt, triggerDeadZone, 8);
+        used |= AxisMoved(pad.rightTrigger, rt, triggerDeadZone, 8);
+        used |= AxisMoved(pad.thumbLX, lx, stickDeadZone, 3500);
+        used |= AxisMoved(pad.thumbLY, ly, stickDeadZone, 3500);
+        used |= AxisMoved(pad.thumbRX, rx, stickDeadZone, 3500);
+        used |= AxisMoved(pad.thumbRY, ry, stickDeadZone, 3500);
+        return used;
+    }
+};
+PhysicalActivity activity[kVirtualDevices]{};
+
+struct MotorState {
+    WORD low, high;
+};
+MotorState lastMotors[kMaxPads]{};
+
+void WriteMotors(int pad, WORD low, WORD high) {
+    const int xbox = WgiIndex(pad);
+    auto& previous = lastMotors[pad];
+    if (xbox >= 0 && WgiLive()) {
+        if (g_xinputSetState && (previous.low || previous.high)) {
+            XINPUT_VIBRATION stop{};
+            g_xinputSetState(xbox, &stop);
+            previous = {};
+        }
+        // The WGI worker times out the request if the race loop stops.
+        WgiSetVibration(xbox, low / 65535.0f, high / 65535.0f, 0, 0);
+        return;
+    }
+    if (previous.low == low && previous.high == high) return;
+    if (IsDs(pad)) {
+        SetSonyMotors(pad - kDsFirst, static_cast<BYTE>(low >> 8), static_cast<BYTE>(high >> 8));
+    } else if (xbox >= 0 && g_xinputSetState && xbox < kRealPads) {
+        XINPUT_VIBRATION motors{low, high};
+        if (g_xinputSetState(xbox, &motors) != ERROR_SUCCESS) return;
+    }
+    previous = {low, high};
+}
 bool g_present[kMaxPads];
 DWORD g_lastScan;
 bool g_scanned;
@@ -156,8 +218,15 @@ void RefreshOwners(XPadState (&states)[kMaxPads], bool configuring) {
         if (scan || g_present[pad])
             g_present[pad] = GetPad(pad, &states[pad]) == ERROR_SUCCESS;
     }
-    for (int& owner : g_owner) {
-        if (owner >= 0 && !g_present[owner]) owner = -1;
+    for (int slot = 0; slot < kVirtualDevices; ++slot) {
+        int& owner = g_owner[slot];
+        if (owner >= 0 && !g_present[owner]) {
+            WriteMotors(owner, 0, 0);
+            lastMotors[owner] = {};
+            owner = -1;
+            activity[slot] = {};
+            if (lastSoloSlot == slot) lastSoloSlot = -1;
+        }
     }
     for (int slotIndex = 0; slotIndex < kVirtualDevices; ++slotIndex) {
         int& owner = g_owner[slotIndex];
@@ -171,6 +240,14 @@ void RefreshOwners(XPadState (&states)[kMaxPads], bool configuring) {
             }
         }
     }
+    int activeSlot = -1;
+    for (int slot = 0; slot < kVirtualDevices; ++slot) {
+        if (g_owner[slot] >= 0 && activity[slot].Update(states[g_owner[slot]]) &&
+            (activeSlot < 0 || slot == lastSoloSlot)) {
+            activeSlot = slot;
+        }
+    }
+    if (activeSlot >= 0) lastSoloSlot = activeSlot;
 }
 
 bool ReadSlot(int slot, XPadState& result) {
@@ -370,7 +447,12 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE Acquire() override { return DI_OK; }
-    HRESULT STDMETHODCALLTYPE Unacquire() override { return DI_OK; }
+    HRESULT STDMETHODCALLTYPE Unacquire() override {
+        AcquireSRWLockExclusive(&g_routeLock);
+        if (g_owner[device_] >= 0) WriteMotors(g_owner[device_], 0, 0);
+        ReleaseSRWLockExclusive(&g_routeLock);
+        return DI_OK;
+    }
 
     HRESULT STDMETHODCALLTYPE GetDeviceState(DWORD size, LPVOID data) override {
         if (!data || size < sizeof(DIJOYSTATE)) return DIERR_INVALIDPARAM;
@@ -513,7 +595,10 @@ BOOL CALLBACK StartBackends(PINIT_ONCE, void*, void**) {
         HMODULE m = LoadLibraryExW(dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (m) {
             g_xinputGetState = reinterpret_cast<XInputGetStateFn>(GetProcAddress(m, "XInputGetState"));
-            if (g_xinputGetState) break;
+            if (g_xinputGetState) {
+                g_xinputSetState = reinterpret_cast<SetXInputMotors>(GetProcAddress(m, "XInputSetState"));
+                break;
+            }
             FreeLibrary(m);
         }
     }
@@ -591,6 +676,19 @@ HRESULT WINAPI CreateGameInput(HINSTANCE h, DWORD v, REFIID iid, void** out, IUn
     return hr;
 }
 }  // namespace
+
+void SetRaceRumble(int localPlayers, const XINPUT_VIBRATION (&motors)[2]) {
+    AcquireSRWLockExclusive(&g_routeLock);
+    const int soloSlot = lastSoloSlot >= 0 ? lastSoloSlot : (g_owner[0] >= 0 ? 0 : 1);
+    for (int slot = 0; slot < kVirtualDevices; ++slot) {
+        if (g_owner[slot] < 0) continue;
+        const auto force = localPlayers == 1
+            ? (slot == soloSlot ? motors[0] : XINPUT_VIBRATION{})
+            : motors[slot];
+        WriteMotors(g_owner[slot], force.wLeftMotorSpeed, force.wRightMotorSpeed);
+    }
+    ReleaseSRWLockExclusive(&g_routeLock);
+}
 
 bool GetSplitPadName(int slot, char* name, size_t capacity) {
     if (!name || !capacity) return false;

@@ -10,6 +10,7 @@ bool InstallXInputDevices(uintptr_t importSlot, bool nativeSony, PadLog log);
 
 // Reads the same seat as the corresponding DirectInput device.
 bool ReadSplitPad(int seat, XINPUT_STATE* out);
+void SetRaceRumble(int localPlayers, const XINPUT_VIBRATION (&motors)[2]);
 // Used when building the controller configuration tabs. Includes idle devices.
 bool GetSplitPadName(int slot, char* name, size_t capacity);
 

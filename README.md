@@ -32,6 +32,11 @@ On PlayStation controllers, Cross, Circle, Square, and Triangle correspond to A,
 
 ## Configuration
 
+Race feedback uses Underground's own vibration effects. In solo races it follows the
+last controller used. In split-screen, each player's effects go to their own controller. Xbox controllers
+use Windows.Gaming.Input or XInput, and native PlayStation controllers receive
+motor commands over USB or Bluetooth.
+
 Edit `scripts/NFSUSplitScreen.ini` with the game closed.
 
 | Section | Key | Default | Effect |

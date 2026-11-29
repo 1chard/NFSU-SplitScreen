@@ -5,14 +5,36 @@
 
 // Model hotplug deterministically without depending on the developer's pads.
 bool xbox, sony, ds4;
+WORD xboxButtons, sonyButtons;
+SHORT xboxStick;
+int xboxMotorSlot = -1, sonyMotorSlot = -1;
+float xboxLow, xboxHigh;
+BYTE sonyLow, sonyHigh;
+void WgiSetVibration(int slot, float low, float high, float, float) {
+    xboxMotorSlot = slot;
+    xboxLow = low;
+    xboxHigh = high;
+}
+void SetSonyMotors(int slot, BYTE low, BYTE high) {
+    sonyMotorSlot = slot;
+    sonyLow = low;
+    sonyHigh = high;
+}
 bool WgiInstall(WgiLogFn) { return true; }
 bool WgiLive() { return true; }
 bool WgiHasTriggers(int) { return false; }
 bool ReadWgiDisplayName(int, char*, size_t) { return false; }
-bool WgiReadPad(int i, WgiPadState*) { return i == 0 && xbox; }
+bool WgiReadPad(int i, WgiPadState* state) {
+    state->buttons = xboxButtons;
+    state->thumbLX = xboxStick;
+    return i == 0 && xbox;
+}
 bool DsInstall(bool, int, DsLogFn) { return true; }
 const char* SonyDisplayName(int) { return ds4 ? "DualShock 4" : "DualSense"; }
-bool DsState(int i, DsPadState*, DsExtra*) { return i == 0 && sony; }
+bool DsState(int i, DsPadState* state, DsExtra*) {
+    state->buttons = sonyButtons;
+    return i == 0 && sony;
+}
 
 void Log(const char*, ...) {}
 bool HasLabel(int slot, const char* expected) {
@@ -29,8 +51,52 @@ int main() {
     if (!HasLabel(0, "DualSense") || !HasLabel(1, "")) return 3;
     xbox = true;
     if (!HasLabel(0, "DualSense") || !HasLabel(1, "Xbox 360")) return 4;
+    const XINPUT_VIBRATION split[2] = {{65535, 32768}, {0, 65535}};
+    SetRaceRumble(2, split);
+    if (sonyMotorSlot != 0 || sonyLow != 255 || sonyHigh != 128) return 9;
+    if (xboxMotorSlot != 0 || xboxLow != 0 || xboxHigh != 1) return 10;
+
+    const XINPUT_VIBRATION solo[2] = {{65535, 0}, {}};
+    XINPUT_STATE pad{};
+    sonyButtons = XINPUT_GAMEPAD_B;
+    ReadSplitPad(0, &pad);
+    SetRaceRumble(1, solo);
+    if (sonyLow != 255 || sonyHigh || xboxLow || xboxHigh) return 15;
+
+    // The second pad takes over while the first button stays held.
+    xboxButtons = XINPUT_GAMEPAD_A;
+    ReadSplitPad(1, &pad);
+    SetRaceRumble(1, solo);
+    if (sonyLow || sonyHigh || xboxLow != 1 || xboxHigh) return 16;
+
+    sonyButtons |= XINPUT_GAMEPAD_X;
+    xboxStick = 2000;
+    ReadSplitPad(0, &pad);
+    SetRaceRumble(1, solo);
+    if (sonyLow != 255 || xboxLow || xboxHigh) return 17;
+    xboxStick = 2400;  // Idle drift and a held button do not take over.
+    ReadSplitPad(1, &pad);
+    SetRaceRumble(1, solo);
+    if (sonyLow != 255 || xboxLow || xboxHigh) return 18;
+    xboxStick = 20000;
+    ReadSplitPad(1, &pad);
+    SetRaceRumble(1, solo);
+    if (sonyLow || xboxLow != 1 || xboxHigh) return 19;
+
+    // Split-screen still routes physical pads by their assigned slots.
+    SetRaceRumble(2, split);
+    if (sonyLow != 255 || sonyHigh != 128 || xboxLow || xboxHigh != 1) return 20;
+
     sony = false;
-    if (!HasLabel(0, "") || !HasLabel(1, "Xbox 360")) return 5;
+    if (ReadSplitPad(0, &pad) || !ReadSplitPad(1, &pad) || pad.Gamepad.wButtons != xboxButtons) return 5;
+    if (sonyLow || sonyHigh || xboxHigh != 1) return 11;
+    SetRaceRumble(1, solo);
+    if (xboxLow != 1 || xboxHigh != 0) return 12;
+    SetRaceRumble(2, split);
+    if (xboxLow != 0 || xboxHigh != 1) return 13;
+    const XINPUT_VIBRATION stop[2]{};
+    SetRaceRumble(0, stop);
+    if (xboxLow || xboxHigh) return 14;
     ds4 = sony = true;
     if (!HasLabel(0, "DualShock 4") || !HasLabel(1, "Xbox 360")) return 6;
     xbox = sony = false;
