@@ -1,0 +1,85 @@
+# NFSU Split Screen
+
+NFSU Split Screen adds two-player local split-screen races and modern gamepad support to Need for Speed: Underground 1.4 for PC. The mod presents up to two virtual DirectInput gamepads and uses the game's own control menu and player profile. Xbox controllers use Windows.Gaming.Input with XInput as a fallback. DualShock 4, DualSense, and DualSense Edge use native HID over USB or Bluetooth.
+
+## Installation
+
+1. Install [Widescreen Fix](https://github.com/ThirteenAG/WidescreenFixesPack/releases/tag/nfsu) or [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) in the folder containing `Speed.exe`. The tested setup uses Ultimate ASI Loader 9.7.4 as bundled with Widescreen Fix.
+2. With the game closed, copy `NFSUSplitScreen.asi` and `NFSUSplitScreen.ini` into the `scripts` folder next to `Speed.exe`. The mod builds the split-screen menu, HUD, and shaders from the original game assets in memory.
+
+Disable XtendedInput while using this mod. To restore the game's original controller enumeration, close the game and remove `scripts/NFSUSplitScreen.asi`.
+
+## Split-screen races
+
+![Two players racing in a Circuit event with one view per player](docs/media/split-screen-circuit.gif)
+
+1. Press a button on Player 1's controller, then on Player 2's controller.
+2. Open **Options → Controls** to assign each controller's race controls. Each player uses the bindings for their assigned slot.
+3. Choose **Split-Screen** under **Quick Race**, then choose **Circuit**.
+4. Each player uses left or right to select a car, confirms with A or Cross, and confirms their transmission. Then select the track and race options.
+
+Player 1 races in the top half and Player 2 in the bottom half. Each player sees the starting countdown in their own view. The chase camera keeps the car at a scale similar to single-player races. The player who pauses controls the menu until the race resumes or ends.
+
+## Gamepads
+
+A DualSense and an Xbox 360 controller can be used together. Both appear as separate tabs under **Options → Controls**.
+
+![The Joypad Configuration menu showing both the DualSense and Xbox 360 tabs](docs/media/dualsense-xbox-360.png)
+
+The first two active controllers take the two virtual slots in order. The keyboard remains available. The mod reserves both slots at startup to support controllers connected later. **Options → Controls** shows one tab per connected controller, even when idle. Assigned controllers keep their bindings. Unassigned controllers receive a free slot when you open the menu. The virtual devices occupy the same slots a DirectInput wheel would use.
+
+On PlayStation controllers, Cross, Circle, Square, and Triangle correspond to A, B, X, and Y. Options maps to Start, and Share or Create maps to Back. The D-pad is exposed as a POV hat, and both sticks retain both axes. The DirectInput adapter exposes a combined Z axis and separate channels for R2/RT and L2/LT. The game profile determines which axes control acceleration and braking.
+
+## Configuration
+
+Edit `scripts/NFSUSplitScreen.ini` with the game closed.
+
+| Section | Key | Default | Effect |
+| --- | --- | --- | --- |
+| `[MAIN]` | `Debug` | `0` | Set to `1` to write startup and input diagnostics to `scripts/NFSUSplitScreen.log`. |
+| `[INPUT]` | `NativeDualSense` | `1` | Enables native DualShock 4, DualSense, and DualSense Edge input. Set to `0` to disable native Sony input. |
+
+The mod checks whether `DS4Windows.exe` is running and whether any ViGEm virtual controller is present. When both are detected, the mod suspends native input for all Sony controllers. With DS4Windows set to Xbox 360 output, the mod can read the virtual controller through its Xbox input support.
+
+## Build and test
+
+You need CMake, Git, Visual Studio with the x86 C++ tools, the Windows SDK, and Zig with `zig clang` available. Run these commands from the project root.
+
+```powershell
+cmake -S . -B build -A Win32
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+cmake --install build --config Release --prefix build/dist
+```
+
+The Release binary is `build/Release/NFSUSplitScreen.asi`. The install command puts the ASI and INI together in `build/dist/scripts`.
+
+CMake fetches pinned revisions of the Underground and Underground 2 split-screen projects. To use local copies, set `FETCHCONTENT_SOURCE_DIR_U1SPLIT` and `FETCHCONTENT_SOURCE_DIR_U2`. To point CMake at a Zig executable, pass `-DNFSU_ZIG=C:/path/to/zig.exe`.
+
+The plugin contains eight binary deltas. Ultimate ASI Loader's virtual file API supplies the reconstructed assets to the game during the session. To regenerate the deltas on Windows, run `python tools/build_deltas.py <game-directory> <u1split-source> src/deltas` and rebuild.
+
+## Compatibility and verification
+
+The reference executable is the 32-bit Underground 1.4 `Speed.exe` (3,178,496 bytes, SHA-256 `c0fad450912952f53809a54690d235aa8b4e25b9f46650693c7cbee1b4c074b7`). The plugin checks the executable header and the import instruction before installing the input adapter. The table uses virtual addresses based at `0x400000`.
+
+| Executable location | Behavior |
+| --- | --- |
+| `0x405630` and `0x4056A7` | Semantic enumeration selects the keyboard (type `0x13`). The adapter forwards the call to the original DirectInput implementation. |
+| `0x418E2A → 0x61DF40 → [0x697024]` | Joystick initialization calls the `DirectInput8Create` import. The adapter wraps the ANSI interface returned by that call. |
+| `0x418E56`, `0x418EE0`, and `0x419EDA` | The game enumerates controllers, creates up to two slots, and enumerates again during input updates. |
+| `0x419180` and `0x4193B1` | The game sets the range of axes by object ID to −10000 through +10000 and reads 272 bytes of `DIJOYSTATE2`. |
+
+The automated input test uses the Windows DirectInput factory to enumerate both virtual controllers, create a keyboard through the original path, and apply the game's axis range. It checks buttons, POV, steering, pedals, buffered input, disconnects, and controller replacement. It also exercises the native HID decoder with synthetic DualShock 4 and DualSense reports for USB and Bluetooth.
+
+Physical testing covered Xbox 360 and DualSense controllers. It also identified unintended vertical camera movement with the earlier adapter. At Widescreen Fix revision `dd0d6c9`, the analog stick reader interprets a byte offset as an integer index and reads past both joystick states when accessing the second controller. The mod corrects the offset in memory. Widescreen Fix applies the dead zone to both controllers and reads the single-player camera from the first. [Widescreen Fix controller code](https://github.com/ThirteenAG/WidescreenFixesPack/blob/dd0d6c9e52433647315ffee9c5aba6023178dc9a/source/NFSUnderground.WidescreenFix/Controller.ixx#L286-L313)
+
+To run the compatibility regression test for that revision, pass the original Widescreen Fix ASI path to `build/Release/InputTest.exe`. The test checks two-device enumeration, independent single-player camera input, both vertical directions, and return to center with both triggers pressed.
+
+## Credits and licenses
+
+- Nuvsyakoetakoe's Underground split-screen project provides the two-camera implementation, track projection, lighting effects, and menu package transformation. This mod reuses the original game's simultaneous car selection packages. [Underground split-screen source](https://github.com/nuvsyakoetakoe/nfs-underground-splitscreen/tree/4b0a07b1d43353fcaa6fc8efcf264c4e6a2211bc/src)
+- Mihaits's Underground 2 split-screen project provides the original virtual device implementation in `XInputDevices.cpp` and the `DualSense.cpp` and `XboxWgi.cpp` modules. [Underground 2 input implementation](https://github.com/mihaits/NFSU2-SplitScreen/blob/efde99898dee6ac65acf0b186f31e71ca7039635/docs/input.md)
+- The XtendedInput address map helped locate controller enumeration and polling. [NFSU_Addresses.h](https://github.com/xan1242/NFSU-XtendedInput/blob/0b88532a99a06334e2385a5f251ea502dd9d7555/NFSU_Addresses.h)
+- The Underground research dump documents the PC executable and virtual addresses. [nfsu-research-dump](https://github.com/dmitriymolokov/nfsu-research-dump)
+
+The Underground 2 mod and libopus license notices are in [licenses/](licenses/).

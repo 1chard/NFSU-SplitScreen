@@ -1,0 +1,8 @@
+101 RCDATA "deltas/car.delta"
+102 RCDATA "deltas/world.delta"
+103 RCDATA "deltas/worldbone.delta"
+104 RCDATA "deltas/worldheadlight.delta"
+105 RCDATA "deltas/worldheadlightreflect.delta"
+106 RCDATA "deltas/worldreflect.delta"
+107 RCDATA "deltas/menu.delta"
+108 RCDATA "deltas/countdown.delta"

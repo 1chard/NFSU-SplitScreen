@@ -1,0 +1,62 @@
+#include "SplitControlState.h"
+#include <array>
+#include <cstdio>
+
+int main() {
+    std::array<uint8_t, 6 * 0x270> records{};
+    auto device = [&](int row, int index, int type, const ControlState& state) {
+        auto p = records.data() + row*0x270;
+        std::memcpy(p+0x130, &index, 4);
+        std::memcpy(p+0x134, &type, 4);
+        std::memcpy(p+8, &state, 12);
+    };
+    ControlState p1, p2, keys;
+    p1.buttons &= ~(1u<<4);
+    p1.brake = 193;
+    p1.steer = 48;
+    p2.buttons &= ~(1u<<9);
+    p2.gas = 201;
+    p2.steer = 231;
+    keys.extraButtons &= ~(1u<<12);
+    device(0, 0, 0x13, keys);
+    device(1, 1, 0x15, p2);
+    device(3, 0, 0x15, p1);
+    device(5, -1, 0x15, p2);
+    ControlState seats[2];
+    ReadControlRecords(records.data(), 0, seats);
+    if (seats[0].extraButtons != keys.extraButtons || seats[1].extraButtons != p2.extraButtons)
+        return 1;
+    p1.extraButtons = keys.extraButtons;
+    if (std::memcmp(&seats[0], &p1, sizeof(p1)) || std::memcmp(&seats[1], &p2, sizeof(p2))) return 1;
+    puts("Independent mapped buttons, analog values, device order and keyboard passed");
+
+    for (int owner = 0; owner < 2; ++owner) {
+        SplitPauseInput pause;
+        const int other = 1 - owner;
+        const uint32_t remapped = 1u << (7 + owner);
+        auto poll = [&](int menuOwner, bool ownerPressed, bool otherPressed) {
+            seats[owner] = seats[other] = {};
+            if (ownerPressed) seats[owner].buttons &= ~remapped;
+            if (otherPressed) {
+                seats[other].extraButtons &= ~(1u << 21);
+                seats[other].steer = 15;
+            }
+            pause.Sample(menuOwner, seats);
+        };
+        poll(-1, true, true);
+        if (!pause.AcceptRequest(owner) || pause.AcceptRequest(other)) return 1;
+        poll(owner, true, true); // opener held the remapped button on entry
+        if (seats[owner].buttons != UINT32_MAX || seats[other].steer != 128) return 1;
+        poll(owner, false, false);
+        poll(owner, true, true);
+        if (seats[owner].buttons & remapped || seats[other].extraButtons != UINT32_MAX) return 1;
+        if (pause.AcceptRequest(other) || !pause.AcceptRequest(owner)) return 1;
+        poll(-1, true, true); // resume while both continue holding buttons
+        if (seats[owner].buttons != UINT32_MAX || seats[other].extraButtons != UINT32_MAX) return 1;
+        poll(-1, false, false);
+        poll(-1, true, true);
+        if (seats[owner].buttons & remapped || seats[other].extraButtons == UINT32_MAX) return 1;
+        if (!pause.AcceptRequest(other)) return 1;
+    }
+    puts("P1/P2 pause ownership, menu input, simultaneous pause and release after resume passed");
+}
