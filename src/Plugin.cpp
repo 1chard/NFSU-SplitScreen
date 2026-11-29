@@ -78,7 +78,9 @@ void Install(HMODULE self) {
     }
     Log("Underground 1 input adapter installed");
     if (reinterpret_cast<uintptr_t>(base) != 0x400000) return;
-    InstallGameRumble(Log);
+    const bool rumbleByDefault = GetPrivateProfileIntW(L"INPUT", L"Rumble", 1, ini) == 1;
+    const int rumbleStrength = static_cast<int>(GetPrivateProfileIntW(L"INPUT", L"RumbleStrength", 100, ini));
+    InstallGameRumble(Log, rumbleByDefault, rumbleStrength);
     InstallControlTabs(Log);
     const int preset = GetPrivateProfileIntW(L"INPUT", L"DefaultControllerPreset", 3, ini);
     InstallControllerPresets(preset, Log);

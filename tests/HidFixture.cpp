@@ -6,12 +6,15 @@ bool TestSonyReports() {
     Slot slot = {};
     InitializeCriticalSection(&slot.cs);
     bool passed = true;
+    InitializeSonyLights();
+    InitializeCriticalSection(&g_slot[0].cs);
+    g_slot[0].wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     for (bool ds4 : {false, true}) {
         for (bool usb : {true, false}) {
             slot.ds4 = ds4;
             slot.usb = usb;
             slot.outLen = usb ? 64 : 78;
-            DsOutput motors{};
+            DsOutput motors = g_slot[0].want;
             motors.largeMotor = 193;
             motors.smallMotor = 100;
             uint8_t output[78]{};
@@ -19,6 +22,17 @@ bool TestSonyReports() {
             const int motorOffset = ds4 ? (usb ? 4 : 6) : (usb ? 3 : 5);
             passed &= output[motorOffset] == (ds4 ? 100 : 50) &&
                       output[motorOffset + 1] == 193;
+            const int blueOffset = ds4 ? motorOffset + 4 : (usb ? 47 : 49);
+            passed &= output[blueOffset] == 64;
+            SetSonyPlayerLights(0, 0);
+            passed &= g_slot[0].want.playerLeds == 0x04 && g_slot[0].want.rgb[2] == 64;
+            SetSonyPlayerLights(0, 1);
+            SetSonyMotors(0, 193, 100);
+            BuildReport(&slot, g_slot[0].want, false, output, 0);
+            passed &= output[blueOffset - 2] == 96 && output[blueOffset - 1] == 48 &&
+                      output[blueOffset] == 0 && output[motorOffset + 1] == 193;
+            if (!ds4) passed &= output[blueOffset - 3] == 0x2A;
+            SetSonyPlayerLights(0, -1);
             slot.have = false;
             uint8_t report[78] = {};
             report[0] = usb ? 0x01 : ds4 ? 0x11 : 0x31;
@@ -46,5 +60,7 @@ bool TestSonyReports() {
         }
     }
     DeleteCriticalSection(&slot.cs);
+    CloseHandle(g_slot[0].wake);
+    DeleteCriticalSection(&g_slot[0].cs);
     return passed;
 }

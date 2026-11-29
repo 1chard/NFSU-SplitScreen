@@ -54,6 +54,8 @@ precedence, so changing the setting leaves your existing profiles intact.
 
 | Section | Key | Default | Effect |
 | --- | --- | --- | --- |
+| `[INPUT]` | `Rumble` | `1` | `1` enables Vibration by default for both players in new profiles. `0` uses the game's original default. Both modes respect saved settings and the in-game Vibration toggle. |
+| `[INPUT]` | `RumbleStrength` | `100` | Gamepad vibration intensity from `0` (off) to `100` (full strength). |
 | `[MAIN]` | `Debug` | `0` | Set to `1` to write startup and input diagnostics to `scripts/NFSUSplitScreen.log`. |
 | `[INPUT]` | `NativeDualSense` | `1` | Enables native DualShock 4, DualSense, and DualSense Edge input. Set to `0` to disable native Sony input. |
 

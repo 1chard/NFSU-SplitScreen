@@ -6,6 +6,8 @@
 // Model hotplug deterministically without depending on the developer's pads.
 bool xbox, sony, ds4;
 WORD xboxButtons, sonyButtons;
+int sonyLightSeat = -1;
+void SetSonyPlayerLights(int, int seat) { sonyLightSeat = seat; }
 SHORT xboxStick;
 int xboxMotorSlot = -1, sonyMotorSlot = -1;
 float xboxLow, xboxHigh;
@@ -29,7 +31,7 @@ bool WgiReadPad(int i, WgiPadState* state) {
     state->thumbLX = xboxStick;
     return i == 0 && xbox;
 }
-bool DsInstall(bool, int, DsLogFn) { return true; }
+void StartSonyPads(DsLogFn) {}
 const char* SonyDisplayName(int) { return ds4 ? "DualShock 4" : "DualSense"; }
 bool DsState(int i, DsPadState* state, DsExtra*) {
     state->buttons = sonyButtons;
@@ -49,6 +51,7 @@ int main() {
     if (!HasLabel(0, "") || !HasLabel(1, "")) return 2;
     sony = true;
     if (!HasLabel(0, "DualSense") || !HasLabel(1, "")) return 3;
+    if (sonyLightSeat != 0) return 21;
     xbox = true;
     if (!HasLabel(0, "DualSense") || !HasLabel(1, "Xbox 360")) return 4;
     const XINPUT_VIBRATION split[2] = {{65535, 32768}, {0, 65535}};
@@ -90,6 +93,7 @@ int main() {
     sony = false;
     if (ReadSplitPad(0, &pad) || !ReadSplitPad(1, &pad) || pad.Gamepad.wButtons != xboxButtons) return 5;
     if (sonyLow || sonyHigh || xboxHigh != 1) return 11;
+    if (sonyLightSeat != -1) return 22;
     SetRaceRumble(1, solo);
     if (xboxLow != 1 || xboxHigh != 0) return 12;
     SetRaceRumble(2, split);
@@ -102,5 +106,8 @@ int main() {
     xbox = sony = false;
     if (!HasLabel(0, "") || !HasLabel(1, "")) return 7;
     xbox = true;
-    return HasLabel(0, "Xbox 360") && HasLabel(1, "") ? 0 : 8;
+    if (!HasLabel(0, "Xbox 360") || !HasLabel(1, "")) return 8;
+    ds4 = false;
+    sony = true;
+    return HasLabel(1, "DualSense") && sonyLightSeat == 1 ? 0 : 23;
 }

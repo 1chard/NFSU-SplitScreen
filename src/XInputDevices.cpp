@@ -29,6 +29,8 @@
 bool ReadWgiDisplayName(int pad, char* name, size_t capacity);
 const char* SonyDisplayName(int index);
 void SetSonyMotors(int index, BYTE low, BYTE high);
+void StartSonyPads(DsLogFn log);
+void SetSonyPlayerLights(int index, int seat);
 
 namespace {
 
@@ -222,6 +224,7 @@ void RefreshOwners(XPadState (&states)[kMaxPads], bool configuring) {
         int& owner = g_owner[slot];
         if (owner >= 0 && !g_present[owner]) {
             WriteMotors(owner, 0, 0);
+            if (IsDs(owner)) SetSonyPlayerLights(owner - kDsFirst, -1);
             lastMotors[owner] = {};
             owner = -1;
             activity[slot] = {};
@@ -235,6 +238,7 @@ void RefreshOwners(XPadState (&states)[kMaxPads], bool configuring) {
             if (g_present[pad] && pad != g_owner[0] && pad != g_owner[1] &&
                 (PadActive(states[pad]) || configuring)) {
                 owner = pad;
+                if (IsDs(pad)) SetSonyPlayerLights(pad - kDsFirst, slotIndex);
                 g_log("Pad %d assigned to game slot %d", pad, int(&owner - g_owner) + 1);
                 break;
             }
@@ -607,7 +611,7 @@ BOOL CALLBACK StartBackends(PINIT_ONCE, void*, void**) {
         }
     }
     WgiInstall(g_log);
-    if (g_nativeSony) DsInstall(true, -1, g_log);
+    if (g_nativeSony) StartSonyPads(g_log);
     return TRUE;
 }
 
