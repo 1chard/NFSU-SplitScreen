@@ -15,6 +15,8 @@
 #include "SplitCountdown.h"
 #include "SplitGarage.h"
 #include "GameRumble.h"
+#include "FourPlayersRace.h"
+#include "FourPlayerGarage.h"
 
 namespace {
 wchar_t logPath[MAX_PATH];
@@ -86,6 +88,11 @@ void Install(HMODULE self) {
     InstallControllerPresets(preset, Log);
     if (InstallSplitRace(Log) && InstallSplitControls(Log) && InstallSplitGarage(Log) &&
         InstallSplitCountdown(Log) && InstallSplitMenu(Log)) {
+        if (GuardExtraRumblePorts() && InstallFourPlayerInput(Log) && InstallFourPlayerHud(Log) &&
+            InstallFourPlayersRace(Log) && InstallFourPlayerGarage(Log))
+            EnableSplitPlayerSelection();
+        else
+            Log("Additional split-screen players unavailable on this build");
         splitModule = self;
         splitReady = true;
     }

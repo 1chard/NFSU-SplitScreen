@@ -18,7 +18,8 @@ inline void MergeKeys(ControlState& pad, const ControlState& keys) {
 
 // Each PC device record contains its own profile-mapped state. Keyboard and
 // joystick indices may overlap, so inspect the device type before the index.
-inline void ReadControlRecords(const uint8_t* records, int keyboardSeat, ControlState (&out)[2]) {
+template<size_t N>
+inline void ReadControlRecords(const uint8_t* records, int keyboardSeat, ControlState (&out)[N]) {
     ControlState keys;
     for (int i = 0; i < 6; ++i) {
         const auto record = records + i*0x270;
@@ -32,7 +33,7 @@ inline void ReadControlRecords(const uint8_t* records, int keyboardSeat, Control
         else if (index < 2 && type >= 0x14 && type <= 0x16)
             out[index] = mapped;
     }
-    MergeKeys(out[keyboardSeat], keys);
+    if (static_cast<size_t>(keyboardSeat) < N) MergeKeys(out[keyboardSeat], keys);
 }
 
 // A held remapped button must not become a new menu press when the native
@@ -40,17 +41,19 @@ inline void ReadControlRecords(const uint8_t* records, int keyboardSeat, Control
 struct SplitPauseInput {
     int owner = -1;
     int requestedBy = -1;
-    uint32_t held[2][2]{};
+    uint32_t held[4][2]{};
 
     bool AcceptRequest(int port) {
-        if (port < 0 || port > 1 || (owner >= 0 && port != owner) || requestedBy >= 0) return false;
+        if (port < 0 || port >= 4 || (owner >= 0 && port != owner) || requestedBy >= 0) return false;
         requestedBy = port;
         return true;
     }
 
-    void Sample(int nextOwner, ControlState (&seats)[2]) {
+    template<size_t N>
+    void Sample(int nextOwner, ControlState (&seats)[N]) {
+        static_assert(N <= 4);
         requestedBy = -1;
-        for (int i = 0; i < 2; ++i) {
+        for (size_t i = 0; i < N; ++i) {
             auto& state = seats[i];
             if (owner != nextOwner) {
                 held[i][0] = ~state.buttons;

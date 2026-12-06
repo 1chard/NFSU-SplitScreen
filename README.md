@@ -1,6 +1,6 @@
 # NFSU Split Screen
 
-NFSU Split Screen adds two-player local split-screen races and modern gamepad support to Need for Speed: Underground 1.4 for PC. The mod presents up to two virtual DirectInput gamepads and uses the game's own control menu and player profile. Xbox controllers use Windows.Gaming.Input with XInput as a fallback. DualShock 4, DualSense, and DualSense Edge use native HID over USB or Bluetooth.
+NFSU Split Screen adds local split-screen races and modern gamepad support to Need for Speed: Underground 1.4 for PC. Two players use the horizontal layout by default. Three or four players can race in a 2×2 layout in Circuit, Sprint, Drag and Drift. Xbox controllers use Windows.Gaming.Input with XInput as a fallback. DualShock 4, DualSense, and DualSense Edge use native HID over USB or Bluetooth.
 
 ## Installation
 
@@ -13,12 +13,22 @@ Disable XtendedInput while using this mod. To restore the game's original contro
 
 ![Two players racing in a Circuit event with one view per player](docs/media/split-screen-circuit.gif)
 
-1. Press a button on Player 1's controller, then on Player 2's controller.
+1. Connect the controllers you want to use.
 2. Open **Options → Controls** to assign each controller's race controls. Each player uses the bindings for their assigned slot.
 3. Choose **Split-Screen** under **Quick Race**, then choose **Circuit**.
-4. Each player uses left or right to select a car, confirms with A or Cross, and confirms their transmission. Then select the track and race options.
+4. At car selection, the player named on screen presses **Start** (Xbox) or **Options** (PlayStation) on their controller. Press **Enter** to join with the keyboard. After joining, each player can choose a car and transmission while the next player joins. Then select the track and race options.
 
 Player 1 races in the top half and Player 2 in the bottom half. Each player sees the starting countdown in their own view. The chase camera keeps the car at a scale similar to single-player races. The player who pauses controls the menu until the race resumes or ends.
+
+### Three- and four-player races
+
+![Four players on the starting grid in Sprint](docs/media/four-player-sprint.webp)
+
+1. Open **Split-Screen** and set the player count to **3** or **4** on the race mode screen. The default is **2**.
+2. Choose **Circuit**, **Sprint**, **Drag** or **Drift**. Each pair assigns its controllers with **Start** when prompted in the garage.
+3. P1 and P2 choose their cars first. P3 then chooses alone in a three-player race. With four players, P3 and P4 choose together. Each pair also selects its transmissions in modes that offer a gearbox choice. Pick a track and start the race.
+
+The top row belongs to P1 and P2. P3 races on the bottom left. The bottom right is used only when P4 joins. P3 uses the first controller layout and P4 uses the second. Each driver has a separate camera and HUD. Choose **2** on the race mode screen to return to the horizontal split.
 
 ## Gamepads
 
@@ -99,6 +109,7 @@ To run the compatibility regression test for that revision, pass the original Wi
 
 - Nuvsyakoetakoe's Underground split-screen project provides the two-camera implementation, track projection, lighting effects, and menu package transformation. This mod reuses the original game's simultaneous car selection packages. [Underground split-screen source](https://github.com/nuvsyakoetakoe/nfs-underground-splitscreen/tree/4b0a07b1d43353fcaa6fc8efcf264c4e6a2211bc/src)
 - Mihaits's Underground 2 split-screen project provides the original virtual device implementation in `XInputDevices.cpp` and the `DualSense.cpp` and `XboxWgi.cpp` modules. [Underground 2 input implementation](https://github.com/mihaits/NFSU2-SplitScreen/blob/efde99898dee6ac65acf0b186f31e71ca7039635/docs/input.md)
+- Four-player races follow Mihaits's approach of expanding the local player tables and assigning each extra seat a human driver, car and camera. [Underground 2 player implementation](https://github.com/mihaits/NFSU2-SplitScreen/blob/main/docs/players.md)
 - The XtendedInput address map helped locate controller enumeration and polling. [NFSU_Addresses.h](https://github.com/xan1242/NFSU-XtendedInput/blob/0b88532a99a06334e2385a5f251ea502dd9d7555/NFSU_Addresses.h)
 - The Underground research dump documents the PC executable and virtual addresses. [nfsu-research-dump](https://github.com/dmitriymolokov/nfsu-research-dump)
 

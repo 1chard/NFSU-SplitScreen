@@ -20,6 +20,8 @@ foreach(unit IN ITEMS world_views local_camera)
     set(compile_src "${src}")
     if(unit STREQUAL "world_views")
         set(compile_src "${CMAKE_CURRENT_LIST_DIR}/../src/GarageViewHooks.c")
+    elseif(unit STREQUAL "local_camera")
+        include("${CMAKE_CURRENT_LIST_DIR}/FourCamera.cmake")
     endif()
     set(obj "${CMAKE_CURRENT_BINARY_DIR}/split-race/${unit}.obj")
     add_custom_command(OUTPUT "${obj}"

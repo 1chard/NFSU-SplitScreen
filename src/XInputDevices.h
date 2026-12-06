@@ -8,9 +8,17 @@ using PadLog = void (*)(const char*, ...);
 // Installs the U1 gamepad adapter on the verified DirectInput8Create import.
 bool InstallXInputDevices(uintptr_t importSlot, bool nativeSony, PadLog log);
 
-// Reads the same seat as the corresponding DirectInput device.
+// Seats 0/1 also feed the two native DirectInput devices. Seats 2/3 feed
+// the four-player garage and race through the same physical assignment.
+void BeginSplitJoin();
+void EndSplitJoin();
+int PollSplitJoin(int seat, bool focused);
+int SplitKeyboardSeat();
 bool ReadSplitPad(int seat, XINPUT_STATE* out);
-void SetRaceRumble(int localPlayers, const XINPUT_VIBRATION (&motors)[2]);
+struct IDirectInputDevice8A;
+struct DIJOYSTATE2;
+bool ConvertSplitPad(IDirectInputDevice8A* model, const XINPUT_STATE& pad, DIJOYSTATE2& result);
+void SetRaceRumble(int localPlayers, const XINPUT_VIBRATION (&motors)[4]);
 // Used when building the controller configuration tabs. Includes idle devices.
 bool GetSplitPadName(int slot, char* name, size_t capacity);
 

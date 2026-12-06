@@ -61,6 +61,21 @@ int main() {
     }
     puts("P1/P2 pause ownership, menu input, simultaneous pause and release after resume passed");
 
+    ControlState four[4]{};
+    four[2].gas = 196;
+    four[3].steer = 19;
+    ReadControlRecords(records.data(), 3, four);
+    if (four[2].gas != 196 || four[3].steer != 19 || four[3].extraButtons != keys.extraButtons ||
+        four[0].extraButtons != UINT32_MAX || four[1].gas != 201) return 1;
+    for (int player = 2; player < 4; ++player) {
+        SplitPauseInput pause;
+        pause.Sample(-1, four);
+        if (!pause.AcceptRequest(player) || pause.AcceptRequest(player ^ 1)) return 1;
+        pause.Sample(player, four);
+        if (!pause.AcceptRequest(player) || four[player ^ 1].steer != 128) return 1;
+    }
+    puts("Four input states, keyboard on P4 and extra-player pause ownership passed");
+
     using namespace ControllerPreset;
     alignas(int) uint8_t config[0x270]{};
     auto* bindings = Bindings(config);

@@ -1,4 +1,9 @@
 #include "SplitGarage.h"
+#include "FourPlayerGarage.h"
+#include "SplitMenu.h"
+#include <algorithm>
+#include <cstring>
+#include <initializer_list>
 
 namespace {
 using CreateScreen = void* (__cdecl*)(void*);
@@ -17,9 +22,172 @@ WORD previousButtons[2];
 DWORD pending[2];
 bool primeButtons;
 int nextSeat;
+int joinedSeats;
+bool primeJoinPanel;
+const char* joinPrompt[] = {
+    "Player 1 Please Press Start", "Player 2 Please Press Start",
+    "Player 3 Please Press Start", "Player 4 Please Press Start"
+};
 bool savedPlayerCount;
 int previousPlayerCount;
 int& frontendPlayers = *reinterpret_cast<int*>(0x748F70);
+bool fourEnabled, directCircuit, secondPair, rosterReady;
+struct Choice {
+    alignas(16) BYTE ride[0x720];
+    DWORD key;
+    int transmission;
+};
+Choice choices[4]{};
+int GaragePorts() {
+    return secondPair ? static_cast<int>(SelectedSplitPlayers()) - 2 : 2;
+}
+
+const char* extraNames[] = {"Player 3", "Player 4"};
+
+__declspec(naked) void RefreshGarageName() {
+    __asm {
+        cmp secondPair, 0
+        je useNativeName
+        mov edx, [ebx+68h]
+        cmp edx, 1
+        ja useNativeName
+        mov edx, [extraNames+edx*4]
+        mov [esp+8], edx
+    useNativeName:
+        push 004F68A0h
+        ret
+    }
+}
+
+DWORD& CarKey(int port) {
+    return *reinterpret_cast<DWORD*>(0x758C28 + port * 0xF944);
+}
+
+int& Gearbox(int port) {
+    return reinterpret_cast<int*>(0x758954)[port];
+}
+
+void RestoreFirstPair() {
+    if (!secondPair) return;
+    for (int port = 0; port < 2; ++port) {
+        CarKey(port) = choices[port].key;
+        Gearbox(port) = choices[port].transmission;
+    }
+    secondPair = false;
+}
+
+void GarageLabel(const char* package, DWORD label, const char* caption) {
+    // FEPrintf takes the package in EAX and the object-name hash in EDI.
+    const char* format = "%s";
+    __asm {
+        mov eax, package
+        mov edi, label
+        push caption
+        push format
+        mov ecx, 004F6850h
+        call ecx
+        add esp, 8
+    }
+}
+
+void SetGarageVisible(const char* package, DWORD key, bool visible) {
+    // Native FE package helpers recursively update a group's children.
+    const DWORD action = visible ? 0x495FC0 : 0x495F70;
+    __asm {
+        mov esi, package
+        mov edi, key
+        call action
+    }
+}
+
+void UpdateJoinPrompt(void* screen) {
+    const char* package = *reinterpret_cast<const char**>(static_cast<BYTE*>(screen) + 0x0C);
+    constexpr DWORD group = 0x7AF8FE3F; // PromptForJoyPort
+    constexpr DWORD captions[] = {0xBE83E39D, 0xAAC5B87E}; // Player_1_Prompt, Player_2_Prompt
+    constexpr DWORD upperBackground = 0x4CD8163B; // JoyPrompt_BG_p1
+    const int port = joinedSeats - (secondPair ? 2 : 0);
+    const bool waiting = port >= 0 && port < GaragePorts();
+    SetGarageVisible(package, group, waiting);
+    if (!waiting) return;
+    // Both halves wait for the first controller in each pair. Once it joins,
+    // uncover its garage while the second controller is assigned.
+    SetGarageVisible(package, captions[1 - port], false);
+    if (port == 1) SetGarageVisible(package, upperBackground, false);
+    GarageLabel(package, captions[port], joinPrompt[joinedSeats]);
+}
+
+void PairLabels(void* screen) {
+    const char* selector = *reinterpret_cast<const char**>(static_cast<BYTE*>(screen) + 0x0C);
+    GarageLabel("GarageMain_2P.fng", 0x83003E0D, secondPair ? "Player 3" : "Player 1");
+    GarageLabel("GarageMain_2P.fng", 0x83003E0E, secondPair ? extraNames[1] : "Player 2");
+    GarageLabel(selector, 0xFF889714, secondPair ? "P3 READY" : "P1 READY");
+    GarageLabel(selector, 0x4C82D3D5, secondPair ? (GaragePorts() == 2 ? "P4 READY" : "") : "P2 READY");
+}
+
+bool __cdecl ConfirmPair(BYTE* screen) {
+    if (!FourPlayersRequested()) return true;
+    using CopyRide = void* (WINAPI*)(void*, const void*);
+    using NameHash = DWORD (__cdecl*)(const char*, ...);
+    const auto copy = reinterpret_cast<CopyRide>(0x4323F0);
+    const auto hash = reinterpret_cast<NameHash>(0x4F42F0);
+    for (int port = 0; port < GaragePorts(); ++port) {
+        const int seat = (secondPair ? 2 : 0) + port;
+        Choice& choice = choices[seat];
+        // The two selector objects start at +0x40 and +0x64. Their
+        // selected list node (+0x0C) owns the complete RideInfo at +0x10.
+        const BYTE* row = *reinterpret_cast<BYTE**>(screen + 0x4C + port * 0x24);
+        if (!row) return false;
+        copy(choice.ride, row + 0x10);
+        *reinterpret_cast<DWORD*>(choice.ride + 0x444) = hash("DUMMY_SKIN%d", seat + 1);
+        *reinterpret_cast<DWORD*>(choice.ride + 0x448) = hash("DUMMY_WHEEL%d", seat + 1);
+        choice.key = CarKey(port);
+        choice.transmission = Gearbox(port);
+        garageLog("Four-player garage: P%d car %08lX, model %d, transmission %d",
+                  seat + 1, choice.key, *reinterpret_cast<int*>(choice.ride), choice.transmission);
+    }
+    if (secondPair) {
+        RestoreFirstPair();
+        rosterReady = true;
+        return true;
+    }
+    // 0x4E141A tests the two car-ready and two transmission-ready flags.
+    // Reuse the two live selectors, keeping their list nodes and previews.
+    screen[0x58] = screen[0x90] = 0;
+    // With only P3 left, keep the unused selector confirmed for the native ready check.
+    if (SelectedSplitPlayers() == 4) screen[0x7C] = screen[0xAC] = 0;
+    for (const char* name : {"P1_Ready", "P2_Ready"}) {
+        __asm {
+            mov edi, screen
+            mov edi, [edi+0Ch]
+            mov edx, name
+            mov eax, 00414A10h
+            call eax
+        }
+    }
+    extraNames[1] = SelectedSplitPlayers() == 4 ? "Player 4" : "";
+    secondPair = true;
+    primeJoinPanel = true;
+    primeButtons = true;
+    pending[0] = pending[1] = 0;
+    PairLabels(screen);
+    return false;
+}
+
+__declspec(naked) void TrackSelection() {
+    __asm {
+        pushad
+        push ebp
+        call ConfirmPair
+        add esp, 4
+        test al, al
+        popad
+        jz waitForPair
+        mov eax, 004F6360h
+        jmp eax
+    waitForPair:
+        ret
+    }
+}
 
 // Each child of GarageMain_2P owns a main car and its mirrored counterpart.
 // The FE renderer at 0x570950 checks model+0x730 against view+4. Reflection
@@ -50,6 +218,8 @@ bool LocalMode() {
 }
 
 void* __cdecl CreateGarage(void* package) {
+    RestoreFirstPair();
+    rosterReady = false;
     if (LocalMode()) {
         if (!savedPlayerCount) {
             previousPlayerCount = frontendPlayers;
@@ -59,12 +229,20 @@ void* __cdecl CreateGarage(void* package) {
         pending[0] = pending[1] = 0;
         primeButtons = true;
         nextSeat = 0;
+        joinedSeats = 0;
+        primeJoinPanel = true;
+        BeginSplitJoin();
         garageLog("Opening native two-player car select");
     }
-    return originalCreate(package);
+    auto screen = originalCreate(package);
+    if (screen && FourPlayersRequested()) PairLabels(screen);
+    return screen;
 }
 
 void* __cdecl CreateMainMenu(void* package) {
+    EndSplitJoin();
+    RestoreFirstPair();
+    rosterReady = false;
     // Track select, race setup and an entire race can separate garage visits.
     // Keep both players until the session actually returns to MU_Main_PC.
     if (savedPlayerCount) {
@@ -92,14 +270,30 @@ DWORD Command(WORD pressed) {
     return 0;
 }
 
+void DispatchGarage(void* screen, DWORD message, void* object, DWORD mask, DWORD package) {
+    if (secondPair && message == back && (mask == 1 || mask == 2)) {
+        const int port = mask - 1;
+        const BYTE* state = static_cast<const BYTE*>(screen);
+        const BYTE* gearbox = state + 0x88 + port * 0x1C;
+        // The native Back handler dismisses a gearbox first. Once the
+        // chooser closes, return ownership of both profiles to P1/P2.
+        if (!gearbox[8] && !gearbox[9]) RestoreFirstPair();
+    }
+    originalNotify(screen, message, object, mask, package);
+}
+
 void PollGarage(void* screen, DWORD package) {
     XINPUT_STATE states[2]{};
-    bool present[2] = {ReadSplitPad(0, &states[0]), ReadSplitPad(1, &states[1])};
-    const int keyboardSeat = !present[0] ? 0 : !present[1] ? 1 : -1;
+    const int first = secondPair ? 2 : 0;
+    const int ports = (std::min)(joinedSeats - first, GaragePorts());
+    if (ports <= 0) return;
+    for (int port = 0; port < ports; ++port)
+        ReadSplitPad(first + port, &states[port]);
+    const int keyboardSeat = SplitKeyboardSeat() - static_cast<int>(first);
     DWORD foregroundPid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &foregroundPid);
     const bool focused = foregroundPid == GetCurrentProcessId();
-    for (int seat = 0; seat < 2; ++seat) {
+    for (int seat = 0; seat < ports; ++seat) {
         const auto& pad = states[seat].Gamepad;
         WORD buttons = pad.wButtons;
         if (pad.sThumbLX < -16000) buttons |= XINPUT_GAMEPAD_DPAD_LEFT;
@@ -118,8 +312,8 @@ void PollGarage(void* screen, DWORD package) {
     if (message) {
         pending[seat] = 0;
         nextSeat = 1 - seat;
-        garageLog("Car select P%d command %08lX", seat + 1, message);
-        originalNotify(screen, message, nullptr, 1u << seat, package);
+        garageLog("Car select P%d command %08lX", first + seat + 1, message);
+        DispatchGarage(screen, message, nullptr, 1u << seat, package);
     }
 }
 
@@ -131,6 +325,23 @@ void __fastcall GarageNotification(void* screen, void*, DWORD message, void* obj
     }
     if (message == frameTick) {
         originalNotify(screen, message, object, deviceMask, package);
+        const int first = secondPair ? 2 : 0;
+        if (joinedSeats < first + GaragePorts()) {
+            if (primeJoinPanel) UpdateJoinPrompt(screen);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+            const int claim = PollSplitJoin(joinedSeats, !primeJoinPanel && pid == GetCurrentProcessId());
+            primeJoinPanel = false;
+            if (claim < 0) {
+                DispatchGarage(screen, back, nullptr, 1, package);
+                return;
+            } else if (claim > 0) {
+                ++joinedSeats;
+                UpdateJoinPrompt(screen);
+                PairLabels(screen);
+                primeButtons = true;
+            }
+        }
         PollGarage(screen, package);
         return;
     }
@@ -140,10 +351,51 @@ void __fastcall GarageNotification(void* screen, void*, DWORD message, void* obj
         // exactly once through the assigned seat above.
         if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000) &&
             !(GetAsyncKeyState(VK_RBUTTON) & 0x8000)) return;
+        if (message != back && joinedSeats <= (secondPair ? 2 : 0)) return;
         deviceMask = 1;
     }
-    originalNotify(screen, message, object, deviceMask, package);
+    DispatchGarage(screen, message, object, deviceMask, package);
 }
+}
+
+extern "C" bool FourPlayersRequested() {
+    const unsigned mode = *reinterpret_cast<const unsigned*>(0x777CC8);
+    return fourEnabled && SelectedSplitPlayers() > 2 && (directCircuit || (LocalMode() && (mode <= 1 || mode == 5 || mode == 6)));
+}
+
+extern "C" const void* FourPlayerRide(int seat) {
+    return rosterReady && seat >= 0 && static_cast<unsigned>(seat) < SelectedSplitPlayers() ? choices[seat].ride : nullptr;
+}
+
+extern "C" int FourPlayerTransmission(int seat) {
+    return rosterReady && seat >= 0 && static_cast<unsigned>(seat) < SelectedSplitPlayers() ? choices[seat].transmission : -1;
+}
+
+bool InstallFourPlayerGarage(PadLog log) {
+    auto call = reinterpret_cast<BYTE*>(0x4E1455);
+    auto nameCall = reinterpret_cast<BYTE*>(0x4B0A40);
+    const BYTE expected[] = {0xE8,0x06,0x4F,0x01,0x00};
+    const BYTE nameExpected[] = {0xE8,0x5B,0x5E,0x04,0x00};
+    DWORD old, oldName, ignored;
+    if (memcmp(call, expected, sizeof expected) || memcmp(nameCall, nameExpected, sizeof nameExpected) ||
+        !VirtualProtect(call, sizeof expected, PAGE_EXECUTE_READWRITE, &old)) return false;
+    if (!VirtualProtect(nameCall, sizeof nameExpected, PAGE_EXECUTE_READWRITE, &oldName)) {
+        VirtualProtect(call, sizeof expected, old, &ignored);
+        return false;
+    }
+    const DWORD nameOffset = reinterpret_cast<DWORD>(&RefreshGarageName) - reinterpret_cast<DWORD>(nameCall + 5);
+    memcpy(nameCall + 1, &nameOffset, sizeof nameOffset);
+    FlushInstructionCache(GetCurrentProcess(), nameCall, sizeof nameExpected);
+    VirtualProtect(nameCall, sizeof nameExpected, oldName, &ignored);
+    const DWORD offset = reinterpret_cast<DWORD>(&TrackSelection) - reinterpret_cast<DWORD>(call + 5);
+    memcpy(call + 1, &offset, sizeof offset);
+    FlushInstructionCache(GetCurrentProcess(), call, sizeof expected);
+    VirtualProtect(call, sizeof expected, old, &ignored);
+    wchar_t test[2]{};
+    directCircuit = GetEnvironmentVariableW(L"NFSU_SPLIT_TEST", test, 2) == 1 && test[0] == L'1';
+    fourEnabled = true;
+    log("Four-player split-screen garage enabled");
+    return true;
 }
 
 bool SplitGarageHasPreviews() {

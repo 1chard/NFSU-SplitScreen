@@ -10,6 +10,7 @@
 
 namespace {
 using Bytes = std::vector<BYTE>;
+bool hudResourcesReady;
 DWORD Word(const BYTE* p) { DWORD n; memcpy(&n, p, 4); return n; }
 
 // Decode the outer JDLZ stream. Its contents include individually packed menus.
@@ -88,6 +89,8 @@ bool BuildSplitResource(HMODULE module, int id, const std::filesystem::path& pat
     return true;
 }
 
+bool SplitHudResourcesReady() { return hudResourcesReady; }
+
 void RegisterSplitResources(HMODULE module, const std::filesystem::path& root, PadLog log) {
     using Add = bool (WINAPI*)(const wchar_t*, const BYTE*, size_t, int);
     using Remove = void (WINAPI*)(const wchar_t*);
@@ -114,6 +117,10 @@ void RegisterSplitResources(HMODULE module, const std::filesystem::path& root, P
             ++registered;
         }
     } catch (const std::exception& ex) { log("Split resources: %s", ex.what()); }
-    if (registered == std::size(names)) { log("Split-Screen menu installed in memory"); return; }
+    if (registered == std::size(names)) {
+        hudResourcesReady = true;
+        log("Split-Screen menu installed in memory");
+        return;
+    }
     while (registered) remove(paths[--registered].c_str());
 }

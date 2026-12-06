@@ -7,6 +7,105 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
+def quadrant_hud(top, seat, codec):
+    """Clone the top HUD and place its root objects on the 640x480 FE canvas."""
+    name = f"4PHudP{seat + 1:02d}.fng".encode()
+    x_offset = -160 if seat % 2 == 0 else 160
+    y_offset = 240 if seat >= 2 else 0
+
+    def transform_object(obj):
+        sections = list(codec.chunks(obj))
+        descriptor = dict(codec.fields(dict(sections)[b"ObjD"]))
+        if b"PA" in descriptor:
+            return obj  # Child positions and animation derive from their group.
+        label = descriptor[b"On"].rstrip(b"\0")
+        # The front end normally hides these by the two stock package names.
+        # Keep the objects available to the HUD controller in Circuit clones.
+        hidden = label.startswith((b"SP_", b"Style_"))
+        marker = label == b"track_map_placeholder"
+        result = []
+        for tag, body in sections:
+            if tag in (b"ObjD", b"Scrp"):
+                fields = []
+                target = None
+                for key, value in codec.fields(body):
+                    if key == b"To":
+                        target = struct.unpack_from("<I", value)[0]
+                    if key == b"SA":
+                        value = bytearray(value)
+                        x, y = struct.unpack_from("<ff", value, 28)
+                        if hidden:
+                            y = -8192
+                        elif marker:
+                            x, y = -240, -44
+                        struct.pack_into("<ff", value, 28, x * 0.5 + x_offset, y + y_offset)
+                        width, height = struct.unpack_from("<ff", value, 56)
+                        struct.pack_into("<ff", value, 56, width * 0.5, height * 0.5)
+                    elif key == b"Kd" and target in (7, 14):
+                        # Each 16-byte key is time + XYZ. The first value is
+                        # absolute; the remaining keys are relative to it.
+                        value = bytearray(value)
+                        for i in range(0, len(value), 16):
+                            x, y = struct.unpack_from("<ff", value, i + 4)
+                            if target == 7:
+                                x = x * 0.5 + (x_offset if i == 0 else 0)
+                                y += y_offset if i == 0 else 0
+                                if hidden and i == 0:
+                                    y = -8192
+                            else:
+                                x, y = x * 0.5, y * 0.5
+                            struct.pack_into("<ff", value, i + 4, x, y)
+                    fields.append(codec.field(key, value))
+                body = b"".join(fields)
+            result.append(codec.chunk(tag, body))
+        return b"".join(result)
+
+    sections = []
+    for tag, body in codec.chunks(top[8:]):
+        if tag == b"PkHd":
+            if body.count(b"2PHudTop.fng") != 2:
+                raise ValueError("Unsupported top HUD package header")
+            body = body.replace(b"2PHudTop.fng", name)
+        elif tag == b"Obj\xcc":
+            body = b"".join(codec.chunk(k, transform_object(v) if k == b"FOb\xea" else v)
+                            for k, v in codec.chunks(body))
+        sections.append(codec.chunk(tag, body))
+    package = codec.chunk(top[:4], b"".join(sections))
+    # Append an offset table after the FEn package's declared end. At load
+    # time use FEng's actual projection width to center the HUD, including
+    # on ultrawide displays and when Widescreen Fix is disabled.
+    anchors = []
+    def contents(chunks, start, header):
+        for kind, value in chunks:
+            start += header
+            yield kind, value, start
+            start += len(value)
+    for tag, body, section in contents(codec.chunks(package[8:]), 8, 8):
+        if tag != b"Obj\xcc":
+            continue
+        for k, obj, offset in contents(codec.chunks(body), section, 8):
+            if k != b"FOb\xea":
+                continue
+            desc = dict(codec.fields(dict(codec.chunks(obj))[b"ObjD"]))
+            if b"PA" in desc:
+                continue
+            drift = desc[b"On"].startswith(b"Drift_")
+            for tag, data, block in contents(codec.chunks(obj), offset, 8):
+                if tag not in (b"ObjD", b"Scrp"):
+                    continue
+                target = None
+                for field, value, field_offset in contents(codec.fields(data), block, 4):
+                    if field == b"To":
+                        target = struct.unpack_from("<I", value)[0]
+                    if field == b"SA" or (field == b"Kd" and target == 7):
+                        i = field_offset + (28 if field == b"SA" else 4)
+                        anchors.append(struct.pack("<I", i) + package[i:i+4])
+                        if drift:
+                            anchors.append(struct.pack("<I", (i + 4) | 0x80000000) + package[i+4:i+8])
+    metadata = codec.chunk(b"QPos", b"".join(anchors))
+    return codec.chunk(struct.pack("<I", 0x30203), package + metadata)
+
+
 def build_countdown_asset(source, destination, codec):
     data = source.read_bytes()
     if hashlib.sha256(data).hexdigest() != "f871be818690112d638f64d325ff5c448b19bb361b6772f5b9295f30dd476209":
@@ -69,6 +168,10 @@ def build_countdown_asset(source, destination, codec):
         compressed = codec.literal_jdlz(patched)
         block = codec.chunk(tag, payload[:4] + compressed + bytes(-len(compressed) % 4))
         rebuilt[index] = block + codec.chunk(bytes(4), bytes((len(payload) - len(block)) % 128))
+        if name == b"2PHudTop.fng":
+            for seat in range(4):
+                clone = quadrant_hud(patched, seat, codec)
+                rebuilt[index] += clone + codec.chunk(bytes(4), bytes((-len(clone) - 8) % 128))
     destination.write_bytes(codec.literal_jdlz(b"".join(rebuilt)))
 
 

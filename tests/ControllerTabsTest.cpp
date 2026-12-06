@@ -54,12 +54,12 @@ int main() {
     if (sonyLightSeat != 0) return 21;
     xbox = true;
     if (!HasLabel(0, "DualSense") || !HasLabel(1, "Xbox 360")) return 4;
-    const XINPUT_VIBRATION split[2] = {{65535, 32768}, {0, 65535}};
+    const XINPUT_VIBRATION split[4] = {{65535, 32768}, {0, 65535}};
     SetRaceRumble(2, split);
     if (sonyMotorSlot != 0 || sonyLow != 255 || sonyHigh != 128) return 9;
     if (xboxMotorSlot != 0 || xboxLow != 0 || xboxHigh != 1) return 10;
 
-    const XINPUT_VIBRATION solo[2] = {{65535, 0}, {}};
+    const XINPUT_VIBRATION solo[4] = {{65535, 0}};
     XINPUT_STATE pad{};
     sonyButtons = XINPUT_GAMEPAD_B;
     ReadSplitPad(0, &pad);
@@ -98,7 +98,7 @@ int main() {
     if (xboxLow != 1 || xboxHigh != 0) return 12;
     SetRaceRumble(2, split);
     if (xboxLow != 0 || xboxHigh != 1) return 13;
-    const XINPUT_VIBRATION stop[2]{};
+    const XINPUT_VIBRATION stop[4]{};
     SetRaceRumble(0, stop);
     if (xboxLow || xboxHigh) return 14;
     ds4 = sony = true;
@@ -109,5 +109,42 @@ int main() {
     if (!HasLabel(0, "Xbox 360") || !HasLabel(1, "")) return 8;
     ds4 = false;
     sony = true;
-    return HasLabel(1, "DualSense") && sonyLightSeat == 1 ? 0 : 23;
+    if (!HasLabel(1, "DualSense") || sonyLightSeat != 1) return 23;
+    sonyButtons = XINPUT_GAMEPAD_START;
+    BeginSplitJoin();
+    if (PollSplitJoin(0, true) || PollSplitJoin(0, true)) return 24;
+    sonyButtons = 0;
+    PollSplitJoin(0, true);
+    sonyButtons = XINPUT_GAMEPAD_START;
+    if (PollSplitJoin(0, true) != 1 || sonyLightSeat != 0) return 25;
+    sonyButtons = XINPUT_GAMEPAD_B;
+    if (PollSplitJoin(1, true)) return 33;
+    xboxButtons = XINPUT_GAMEPAD_B;
+    if (PollSplitJoin(1, true) != -1) return 34;
+    xboxButtons = 0;
+    sonyButtons = 0;
+    PollSplitJoin(1, true);
+    sonyButtons = XINPUT_GAMEPAD_START;
+    if (PollSplitJoin(1, true)) return 26;
+    xboxButtons = XINPUT_GAMEPAD_START;
+    if (PollSplitJoin(1, true) != 1) return 27;
+    sonyButtons = XINPUT_GAMEPAD_X;
+    xboxButtons = XINPUT_GAMEPAD_Y;
+    if (!ReadSplitPad(0, &pad) || pad.Gamepad.wButtons != sonyButtons ||
+        !ReadSplitPad(1, &pad) || pad.Gamepad.wButtons != xboxButtons) return 28;
+    SetRaceRumble(2, split);
+    if (sonyLow != 255 || xboxHigh != 1) return 29;
+    for (int index = 0; index < 2; ++index)
+        XPadSetVirtual(index, true, 0, 0, 0, 0, 0, 0, 0);
+    Sleep(260); // Allow the normal hotplug scan to discover both idle pads.
+    PollSplitJoin(2, true);
+    XPadSetVirtual(1, true, XINPUT_GAMEPAD_START, 0, 0, 0, 0, 0, 0);
+    if (PollSplitJoin(2, true) != 1 || PollSplitJoin(3, true)) return 30;
+    XPadSetVirtual(0, true, XINPUT_GAMEPAD_START, 0, 0, 0, 0, 0, 0);
+    if (PollSplitJoin(3, true) != 1) return 31;
+    XPadSetVirtual(1, true, XINPUT_GAMEPAD_A, 0, 0, 0, 0, 0, 0);
+    if (!ReadSplitPad(2, &pad) || pad.Gamepad.wButtons != XINPUT_GAMEPAD_A ||
+        !ReadSplitPad(3, &pad) || pad.Gamepad.wButtons != XINPUT_GAMEPAD_START) return 32;
+    EndSplitJoin();
+    return 0;
 }

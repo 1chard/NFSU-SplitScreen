@@ -104,6 +104,11 @@ void SetGarageViewLog(PadLog logger) {
     logView = logger;
 }
 
+extern "C" void ReportFourViewFrame(int width, int height, const int* cameras) {
+    if (logView) logView("Split world: %d quadrants on %dx%d, cameras %08X %08X %08X %08X",
+                         cameras[3] ? 4 : 3, width, height, cameras[0], cameras[1], cameras[2], cameras[3]);
+}
+
 extern "C" void GarageBeginFrame(void (*prepare)()) {
     active = SplitGarageHasPreviews();
     // Track select removes GarageMain_2P, leaving no world camera. On return
