@@ -1,19 +1,14 @@
-// XInput pads as DirectInput game controllers.
-//
-// The PC game only knows DirectInput, opens at most two game controllers in enumeration order, and gets no data
-// from some devices (e.g. a raw DualSense, which only works through DS4Windows' virtual Xbox pad). We wrap the
-// game's IDirectInput8A: game-controller enumeration always reports kVirtualDevices virtual "Xbox 360 gamepads"
-// (the real DirectInput controllers are hidden), and CreateDevice returns a small IDirectInputDevice8A that
-// answers GetDeviceState from XInput in the layout Windows uses for Xbox pads under DirectInput, so the game's own
-// controller mapping and bindings keep working. Which physical pad feeds which virtual device (= joystick slot =
-// player) is assigned on the first intentional input; a missing pad reads as idle, so the game never
-// sees a device disappear.
+// The PC game opens two DirectInput joysticks. Keep those interfaces alive
+// while controller configuration, single-player driving, and split-screen
+// sessions route the appropriate physical pad into each poll.
 
 #define DIRECTINPUT_VERSION 0x0800
 #include <windows.h>
 #include <dinput.h>
 #include <cstdint>
 #include <cstdlib>
+#include <algorithm>
+#include <iterator>
 #include <new>
 #include <initializer_list>
 #include <cstring>
@@ -74,14 +69,8 @@ int WgiIndex(int pad) {
 bool g_virtualConnected[kDebugPads];
 XPadState g_virtual[kDebugPads];
 
-#ifdef NFSU_SPLIT_QA
-bool ReadQaPad(int seat, XPadState& pad);
-#endif
 DWORD GetPad(int pad, XPadState* s) {
-#ifdef NFSU_SPLIT_QA
-    if (pad >= kRealPads && pad < kRealPads + kRaceSeats && ReadQaPad(pad - kRealPads, *s))
-        return ERROR_SUCCESS;
-#endif
+
     if (IsDs(pad)) {
         static_assert(sizeof(DsPadState) == sizeof(XPadState), "DsPadState mirrors XPadState");
         return DsState(pad - kDsFirst, reinterpret_cast<DsPadState*>(s), nullptr) ? ERROR_SUCCESS
@@ -129,10 +118,17 @@ int VisibleSlots() {
     return PrepareWsfCamera(g_log) ? kVirtualDevices : 1;
 }
 
-// The native pair is enumerated at startup. The next pair joins when
-// the four-player garage or race requests it.
-int g_owner[kRaceSeats] = {-1, -1, -1, -1};
-int routedSeats = kVirtualDevices;
+// Configuration positions belong to physical controllers. START assigns a
+// race seat without changing the device's position or saved bindings.
+int physicalPads[kSplitPadPositions] = {-1, -1, -1, -1, -1};
+// A backend slot retains its last physical position across hotplug, provided
+// another connected controller hasn't taken that position in the meantime.
+unsigned positionRevision;
+int seatPads[kRaceSeats] = {-1, -1, -1, -1};
+int captureSlot = -1;
+unsigned captureGeneration;
+bool gameInput;
+
 int lastSoloSlot = -1;
 
 // Remember the last meaningful position so slow movement counts too. The
@@ -161,7 +157,7 @@ struct PhysicalActivity {
         return used;
     }
 };
-PhysicalActivity activity[kRaceSeats]{};
+PhysicalActivity activity[kSplitPadPositions]{};
 
 struct MotorState {
     WORD low, high;
@@ -201,84 +197,116 @@ SRWLOCK g_routeLock = SRWLOCK_INIT;
 #ifdef NFSU_SPLIT_QA
 // Per-seat XInput masks plus full-scale trigger/stick bits. A valid file
 // also represents connected idle pads, so a release is observable.
-bool ReadQaPad(int seat, XPadState& pad) {
+int ReadQaPads(XPadState (&states)[kMaxPads]) {
     HANDLE file = CreateFileW(L"split-qa-pads.txt", GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return false;
+    if (file == INVALID_HANDLE_VALUE) return -1;
     char bytes[80]{};
     DWORD length{};
     BOOL read = ReadFile(file, bytes, sizeof(bytes) - 1, &length, nullptr);
     CloseHandle(file);
-    unsigned values[kRaceSeats]{};
-    pad = {};
-    const int count = read ? sscanf_s(bytes, "%x %x %x %x", &values[0], &values[1],
-                                      &values[2], &values[3]) : 0;
-    if (seat >= count) return false;
-    unsigned value = values[seat];
-    pad.packet = value;
-    pad.buttons = static_cast<WORD>(value);
-    pad.rightTrigger = (value & 0x10000) ? 255 : 0;
-    pad.leftTrigger = (value & 0x20000) ? 255 : 0;
-    if (value & 0x40000) pad.thumbLX = -32768;
-    if (value & 0x80000) pad.thumbLX = 32767;
-    if (value & 0x100000) pad.thumbLY = 32767;
-    if (value & 0x200000) pad.thumbLY = -32768;
-    return true;
+    unsigned values[kSplitPadPositions]{};
+    const int count = read ? sscanf_s(bytes, "%x %x %x %x %x", &values[0], &values[1],
+                                      &values[2], &values[3], &values[4]) : 0;
+    for (int i = 0; i < count; ++i) {
+        const unsigned value = values[i];
+        auto& pad = states[kRealPads + i];
+        pad.packet = value;
+        pad.buttons = static_cast<WORD>(value);
+        pad.rightTrigger = (value & 0x10000) ? 255 : 0;
+        pad.leftTrigger = (value & 0x20000) ? 255 : 0;
+        if (value & 0x40000) pad.thumbLX = -32768;
+        if (value & 0x80000) pad.thumbLX = 32767;
+        if (value & 0x100000) pad.thumbLY = 32767;
+        if (value & 0x200000) pad.thumbLY = -32768;
+    }
+    return count;
 }
+
 #endif
 
 void RefreshOwners(XPadState (&states)[kMaxPads], bool configuring) {
     const DWORD now = GetTickCount();
     const bool scan = configuring || !g_scanned || now - g_lastScan >= 250;
     if (scan) { g_scanned = true; g_lastScan = now; }
+#ifdef NFSU_SPLIT_QA
+    const int simulated = ReadQaPads(states);
+    if (simulated > 0) configuring = true;
+#endif
     for (int pad = 0; pad < kMaxPads; ++pad) {
+#ifdef NFSU_SPLIT_QA
+        if (simulated >= 0) {
+            g_present[pad] = pad >= kRealPads && pad < kRealPads + simulated;
+            continue;
+        }
+#endif
         if (scan || g_present[pad])
             g_present[pad] = GetPad(pad, &states[pad]) == ERROR_SUCCESS;
     }
-    for (int slot = 0; slot < routedSeats; ++slot) {
-        int& owner = g_owner[slot];
-        if (!manualSeats && owner >= 0 && !g_present[owner]) {
-            WriteMotors(owner, 0, 0);
-            if (IsDs(owner)) SetSonyPlayerLights(owner - kDsFirst, -1);
-            lastMotors[owner] = {};
-            owner = -1;
-            activity[slot] = {};
+    int count = 0;
+    for (int slot = 0; slot < kSplitPadPositions; ++slot) {
+        const int pad = physicalPads[slot];
+        if (pad < 0) continue;
+        if (!g_present[pad]) {
+            WriteMotors(pad, 0, 0);
+            if (IsDs(pad)) SetSonyPlayerLights(pad - kDsFirst, -1);
+            lastMotors[pad] = {};
             if (lastSoloSlot == slot) lastSoloSlot = -1;
+            ++positionRevision;
+            continue;
         }
+        if (count != slot) {
+            physicalPads[count] = pad;
+            activity[count] = activity[slot];
+            if (lastSoloSlot == slot) lastSoloSlot = count;
+            if (!manualSeats && IsDs(pad)) SetSonyPlayerLights(pad - kDsFirst, count);
+        }
+        ++count;
     }
-    for (int slotIndex = 0; !manualSeats && slotIndex < routedSeats; ++slotIndex) {
-        int& owner = g_owner[slotIndex];
-        if (owner >= 0) continue;
-        for (int pad = 0; pad < kMaxPads; ++pad) {
-            bool assigned = false;
-            for (int used : g_owner) assigned |= used == pad;
-            if (g_present[pad] && !assigned && (PadActive(states[pad]) || configuring)) {
-                owner = pad;
-                if (IsDs(pad)) SetSonyPlayerLights(pad - kDsFirst, slotIndex);
-                g_log("Pad %d assigned to game slot %d", pad, int(&owner - g_owner) + 1);
-                break;
-            }
-        }
+    for (int slot = count; slot < kSplitPadPositions; ++slot) {
+        physicalPads[slot] = -1;
+        activity[slot] = {};
+    }
+    for (int pad = 0; pad < kMaxPads; ++pad) {
+        if (!g_present[pad] || (!gameInput && !configuring && !manualSeats && !PadActive(states[pad]))) continue;
+        if (std::find(std::begin(physicalPads), std::end(physicalPads), pad) != std::end(physicalPads)) continue;
+        if (count == kSplitPadPositions) break;
+        const int slot = count++;
+        physicalPads[slot] = pad;
+        ++positionRevision;
+        if (!manualSeats && IsDs(pad)) SetSonyPlayerLights(pad - kDsFirst, slot);
+        g_log("Pad %d assigned to controller position %d", pad, slot + 1);
     }
     int activeSlot = -1;
-    for (int slot = 0; slot < kVirtualDevices; ++slot) {
-        if (g_owner[slot] >= 0 && activity[slot].Update(states[g_owner[slot]]) &&
-            (activeSlot < 0 || slot == lastSoloSlot)) {
-            activeSlot = slot;
-        }
+    for (int slot = 0; slot < kSplitPadPositions; ++slot) {
+        const int pad = physicalPads[slot];
+        if (pad >= 0 && g_present[pad] && activity[slot].Update(states[pad]) &&
+            (activeSlot < 0 || slot == lastSoloSlot)) activeSlot = slot;
     }
     if (activeSlot >= 0) lastSoloSlot = activeSlot;
 }
 
-bool ReadSlot(int slot, XPadState& result) {
-#ifdef NFSU_SPLIT_QA
-    if (!manualSeats && ReadQaPad(slot, result)) return true;
-#endif
-    XPadState states[kMaxPads] = {};
+int SeatPad(int seat) {
+    return manualSeats ? seatPads[seat] : physicalPads[seat];
+}
+
+int DefaultSoloSlot() {
+    if (lastSoloSlot >= 0) {
+        const int pad = physicalPads[lastSoloSlot];
+        if (pad >= 0 && g_present[pad]) return lastSoloSlot;
+    }
+    for (int slot = 0; slot < kSplitPadPositions; ++slot)
+        if (physicalPads[slot] >= 0 && g_present[physicalPads[slot]]) return slot;
+    return -1;
+}
+
+bool ReadSlot(int slot, XPadState& result, bool physical = false) {
+    XPadState states[kMaxPads]{};
     AcquireSRWLockExclusive(&g_routeLock);
     RefreshOwners(states, false);
-    bool connected = g_owner[slot] >= 0 && g_present[g_owner[slot]];
-    result = connected ? states[g_owner[slot]] : XPadState{};
+    const int pad = physical ? physicalPads[slot] : SeatPad(slot);
+    const bool connected = pad >= 0 && g_present[pad];
+    result = connected ? states[pad] : XPadState{};
     ReleaseSRWLockExclusive(&g_routeLock);
     return connected;
 }
@@ -473,7 +501,8 @@ public:
     HRESULT STDMETHODCALLTYPE Acquire() override { return DI_OK; }
     HRESULT STDMETHODCALLTYPE Unacquire() override {
         AcquireSRWLockExclusive(&g_routeLock);
-        if (g_owner[device_] >= 0) WriteMotors(g_owner[device_], 0, 0);
+        const int pad = SeatPad(device_);
+        if (pad >= 0) WriteMotors(pad, 0, 0);
         ReleaseSRWLockExclusive(&g_routeLock);
         return DI_OK;
     }
@@ -552,7 +581,34 @@ private:
     void ReadState(DIJOYSTATE2* js) {
         if (!polled_) { g_log("Game polling virtual pad %d", device_ + 1); polled_ = true; }
         XPadState pad{};
-        ReadSlot(device_, pad);
+        XPadState states[kMaxPads]{};
+        AcquireSRWLockExclusive(&g_routeLock);
+        RefreshOwners(states, false);
+        int source = SeatPad(device_);
+        if (!manualSeats) {
+            if (captureSlot >= 2 && device_ == 1) {
+                source = physicalPads[captureSlot];
+            } else if (gameInput) {
+                const int flow = *reinterpret_cast<const int*>(0x77A920);
+                const int solo = DefaultSoloSlot();
+                if (flow == 6 && *reinterpret_cast<const int*>(0x78A320) != 2) {
+                    source = device_ == 0 && solo >= 0 ? physicalPads[solo] : -1;
+                } else if (flow != 6 && device_ == (captureSlot == 0 ? 1 : 0) &&
+                           solo >= 0 && solo != captureSlot &&
+                           (solo >= kVirtualDevices || captureSlot >= kVirtualDevices)) {
+                    // Use the spare scanner for menu navigation, keeping the
+                    // configuration editor's input exclusive to the selected pad.
+                    source = physicalPads[solo];
+                }
+            }
+        }
+        if (source >= 0 && g_present[source]) pad = states[source];
+        if (generation_ != captureGeneration) {
+            generation_ = captureGeneration;
+            queued_ = 0;
+            haveLast_ = false;
+        }
+        ReleaseSRWLockExclusive(&g_routeLock);
         StateOf(pad, js, range_);
     }
 
@@ -601,6 +657,7 @@ private:
     LONG refs_ = 1;
     int device_;
     bool polled_ = false;
+    unsigned generation_ = 0;
     LONG range_[kAxes][2];
     DWORD bufferSize_ = kQueue;          // DIPROP_BUFFERSIZE (games may not set it)
     DIDEVICEOBJECTDATA queue_[kQueue];
@@ -720,24 +777,33 @@ bool ConvertSplitPad(IDirectInputDevice8A* model, const XINPUT_STATE& pad, DIJOY
 void BeginSplitJoin() {
     InitOnceExecuteOnce(&backendOnce, StartBackends, nullptr, nullptr);
     AcquireSRWLockExclusive(&g_routeLock);
-    for (int& owner : g_owner) {
-        if (owner >= 0) {
-            WriteMotors(owner, 0, 0);
-            if (IsDs(owner)) SetSonyPlayerLights(owner - kDsFirst, -1);
-        }
-        owner = -1;
+    XPadState states[kMaxPads]{};
+    RefreshOwners(states, true);
+    for (int pad : physicalPads) {
+        if (pad < 0) continue;
+        WriteMotors(pad, 0, 0);
+        if (IsDs(pad)) SetSonyPlayerLights(pad - kDsFirst, -1);
     }
-    for (auto& sample : activity) sample = {};
-    lastSoloSlot = -1;
+    std::fill(std::begin(seatPads), std::end(seatPads), -1);
     manualSeats = true;
     keyboardOwner = -1;
-    routedSeats = kRaceSeats;
+
     primeJoin = true;
     ReleaseSRWLockExclusive(&g_routeLock);
 }
 
 void EndSplitJoin() {
     AcquireSRWLockExclusive(&g_routeLock);
+    if (manualSeats) {
+        for (int slot = 0; slot < kSplitPadPositions; ++slot) {
+            const int pad = physicalPads[slot];
+            if (pad >= 0) {
+                WriteMotors(pad, 0, 0);
+                if (IsDs(pad)) SetSonyPlayerLights(pad - kDsFirst, slot);
+            }
+        }
+        std::fill(std::begin(seatPads), std::end(seatPads), -1);
+    }
     manualSeats = false;
     keyboardOwner = -1;
     ReleaseSRWLockExclusive(&g_routeLock);
@@ -758,7 +824,8 @@ int PollSplitJoin(int seat, bool focused) {
         joinButtons[i] = buttons;
         if (!(pressed & (XB_START | XB_B))) continue;
         bool used = false;
-        for (int owner : g_owner) used |= owner == i;
+        if (std::find(std::begin(physicalPads), std::end(physicalPads), i) == std::end(physicalPads)) continue;
+        for (int owner : seatPads) used |= owner == i;
         if (used) continue;  // The claimed player's Back belongs to car selection.
         back |= (pressed & XB_B) != 0;
         if ((pressed & XB_START) && candidate < 0) candidate = i;
@@ -769,7 +836,7 @@ int PollSplitJoin(int seat, bool focused) {
     if (focused && !primeJoin && manualSeats && seat >= 0 && seat < kRaceSeats) {
         if (back || (escape && !escapeHeld)) result = -1;
         else if (candidate >= 0) {
-            g_owner[seat] = candidate;
+            seatPads[seat] = candidate;
             if (IsDs(candidate)) SetSonyPlayerLights(candidate - kDsFirst, seat);
             g_log("START: pad %d joined as P%d", candidate, seat + 1);
             result = 1;
@@ -787,13 +854,70 @@ int PollSplitJoin(int seat, bool focused) {
 
 void SetRaceRumble(int localPlayers, const XINPUT_VIBRATION (&motors)[4]) {
     AcquireSRWLockExclusive(&g_routeLock);
-    const int soloSlot = lastSoloSlot >= 0 ? lastSoloSlot : (g_owner[0] >= 0 ? 0 : 1);
-    for (int slot = 0; slot < routedSeats; ++slot) {
-        if (g_owner[slot] < 0) continue;
-        const auto force = localPlayers == 1
-            ? (slot == soloSlot ? motors[0] : XINPUT_VIBRATION{})
-            : (slot < localPlayers ? motors[slot] : XINPUT_VIBRATION{});
-        WriteMotors(g_owner[slot], force.wLeftMotorSpeed, force.wRightMotorSpeed);
+    const int solo = DefaultSoloSlot();
+    for (int slot = 0; slot < kSplitPadPositions; ++slot) {
+        const int pad = physicalPads[slot];
+        if (pad < 0) continue;
+        XINPUT_VIBRATION force{};
+        if (localPlayers == 1 && slot == solo) force = motors[0];
+        if (localPlayers > 1) {
+            for (int seat = 0; seat < localPlayers && seat < kRaceSeats; ++seat) {
+                if (SeatPad(seat) == pad) force = motors[seat];
+            }
+        }
+        WriteMotors(pad, force.wLeftMotorSpeed, force.wRightMotorSpeed);
+    }
+
+    ReleaseSRWLockExclusive(&g_routeLock);
+}
+
+unsigned SplitPositionRevision() {
+    AcquireSRWLockShared(&g_routeLock);
+    const unsigned revision = positionRevision;
+    ReleaseSRWLockShared(&g_routeLock);
+    return revision;
+}
+
+int SplitSeatPadSlot(int seat) {
+    if (seat < 0 || seat >= kRaceSeats) return -1;
+    AcquireSRWLockShared(&g_routeLock);
+    const int pad = SeatPad(seat);
+    const auto end = std::end(physicalPads);
+    const auto found = pad < 0 ? end : std::find(std::begin(physicalPads), end, pad);
+    const int slot = found == end ? -1 : static_cast<int>(found - physicalPads);
+    ReleaseSRWLockShared(&g_routeLock);
+    return slot;
+}
+
+int SoloSplitPadSlot() {
+    if (!g_log) return -1;
+    InitOnceExecuteOnce(&backendOnce, StartBackends, nullptr, nullptr);
+    XPadState states[kMaxPads]{};
+    AcquireSRWLockExclusive(&g_routeLock);
+    RefreshOwners(states, false);
+    const int slot = DefaultSoloSlot();
+    ReleaseSRWLockExclusive(&g_routeLock);
+    return slot;
+}
+
+bool ReadPhysicalSplitPad(int slot, XINPUT_STATE* out) {
+    if (!out) return false;
+    *out = {};
+    if (slot < 0 || slot >= kSplitPadPositions || !g_log) return false;
+    InitOnceExecuteOnce(&backendOnce, StartBackends, nullptr, nullptr);
+    XPadState state{};
+    const bool present = ReadSlot(slot, state, true);
+    static_assert(sizeof(state) == sizeof(*out));
+    memcpy(out, &state, sizeof(state));
+    return present;
+}
+
+void SetSplitBindingCapture(int slot) {
+    if (slot < 0 || slot >= kSplitPadPositions) slot = -1;
+    AcquireSRWLockExclusive(&g_routeLock);
+    if (captureSlot != slot) {
+        captureSlot = slot;
+        ++captureGeneration;
     }
     ReleaseSRWLockExclusive(&g_routeLock);
 }
@@ -801,12 +925,13 @@ void SetRaceRumble(int localPlayers, const XINPUT_VIBRATION (&motors)[4]) {
 bool GetSplitPadName(int slot, char* name, size_t capacity) {
     if (!name || !capacity) return false;
     name[0] = '\0';
-    if (slot < 0 || slot >= kVirtualDevices || !g_log) return false;
+    if (slot < 0 || slot >= kSplitPadPositions || !g_log) return false;
     InitOnceExecuteOnce(&backendOnce, StartBackends, nullptr, nullptr);
     XPadState states[kMaxPads]{};
     AcquireSRWLockExclusive(&g_routeLock);
     RefreshOwners(states, true);
-    int pad = g_owner[slot];
+    int pad = physicalPads[slot];
+    if (pad >= 0 && !g_present[pad]) pad = -1;
     ReleaseSRWLockExclusive(&g_routeLock);
     if (pad < 0) return false;
     const char* model = "Gamepad";
@@ -827,11 +952,8 @@ bool ReadSplitPad(int seat, XINPUT_STATE* out) {
     if (!out) return false;
     *out = {};
     if (seat < 0 || seat >= kRaceSeats || !g_log) return false;
-    if (seat >= kVirtualDevices) {
-        AcquireSRWLockExclusive(&g_routeLock);
-        routedSeats = kRaceSeats;
-        ReleaseSRWLockExclusive(&g_routeLock);
-    }
+
+
     // SkipFE direct race startup can reach the race poll before DI enumeration.
     InitOnceExecuteOnce(&backendOnce, StartBackends, nullptr, nullptr);
     XPadState state{};
@@ -866,6 +988,7 @@ bool InstallXInputDevices(uintptr_t importSlot, bool nativeSony, PadLog log) {
     if (!slot || !*slot || !log) return false;
     DWORD old;
     if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old)) return false;
+    gameInput = importSlot == 0x697024;
     g_log = log;
     g_nativeSony = nativeSony;
     originalCreate = reinterpret_cast<CreateInput>(*slot);

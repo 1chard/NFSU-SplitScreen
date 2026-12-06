@@ -1,6 +1,7 @@
 #include "ControllerPresets.h"
 #include "ControllerPresetMap.h"
 #include "ControlTabs.h"
+#include "ExtraPadBindings.h"
 #include <cstring>
 
 namespace {
@@ -21,8 +22,10 @@ __declspec(naked) void ReadPresetInput() {
         push esi
         call MigratePreset
         popad
-        mov ecx, readNativeInput
-        jmp ecx
+        push esi
+        call PollPhysicalPadRecord
+        add esp, 4
+        ret
     }
 }
 

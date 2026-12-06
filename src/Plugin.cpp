@@ -11,6 +11,7 @@
 #include "SplitRace.h"
 #include "SplitControls.h"
 #include "ControlTabs.h"
+#include "ExtraPadBindings.h"
 #include "ControllerPresets.h"
 #include "SplitCountdown.h"
 #include "SplitGarage.h"
@@ -83,8 +84,10 @@ void Install(HMODULE self) {
     const bool rumbleByDefault = GetPrivateProfileIntW(L"INPUT", L"Rumble", 1, ini) == 1;
     const int rumbleStrength = static_cast<int>(GetPrivateProfileIntW(L"INPUT", L"RumbleStrength", 100, ini));
     InstallGameRumble(Log, rumbleByDefault, rumbleStrength);
-    InstallControlTabs(Log);
+
     const int preset = GetPrivateProfileIntW(L"INPUT", L"DefaultControllerPreset", 3, ini);
+    InitExtraPadBindings(ini, preset, Log);
+    InstallControlTabs(Log);
     InstallControllerPresets(preset, Log);
     if (InstallSplitRace(Log) && InstallSplitControls(Log) && InstallSplitGarage(Log) &&
         InstallSplitCountdown(Log) && InstallSplitMenu(Log)) {

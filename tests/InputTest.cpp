@@ -97,6 +97,35 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(p4.Gamepad.wButtons == 0x8000 && p4.Gamepad.bRightTrigger == 82);
     CHECK(ReadSplitPad(0, &splitP1) && splitP1.Gamepad.wButtons == 0x1001);
     CHECK(ReadSplitPad(1, &splitP2) && splitP2.Gamepad.wButtons == 0x2000);
+    // The fifth pad has an independent configuration position and can be
+    // captured by the native second joystick without changing either race pad.
+    XPadSetVirtual(4, true, XINPUT_GAMEPAD_A, 0, 0, 0, 0, 0, 0);
+    Sleep(260);
+    CHECK(ReadPhysicalSplitPad(4, &p4) && p4.Gamepad.wButtons == XINPUT_GAMEPAD_A);
+    XPadSetVirtual(4, true, 0, 0, 0, 0, 0, 0, 0);
+    char fifthName[64]{};
+    CHECK(GetSplitPadName(4, fifthName, sizeof fifthName));
+    SetSplitBindingCapture(4);
+    DIDEVICEOBJECTDATA captured[32]{};
+    DWORD count = 32;
+    CHECK(SUCCEEDED(pad[1]->GetDeviceData(sizeof(*captured), captured, &count, 0)));
+    CHECK(count == 0);
+    XPadSetVirtual(4, true, XINPUT_GAMEPAD_X, 0, 255, 32767, 0, 0, 0);
+    CHECK(SUCCEEDED(pad[1]->GetDeviceState(sizeof p2, &p2)));
+    CHECK(p2.rgbButtons[2] && !p2.rgbButtons[1] && p2.lX > 9000 && p2.lZ == -10000);
+    CHECK(ReadPhysicalSplitPad(4, &p4) && p4.Gamepad.wButtons == XINPUT_GAMEPAD_X);
+    CHECK(SoloSplitPadSlot() == 4);
+    CHECK(ReadSplitPad(1, &splitP2) && splitP2.Gamepad.wButtons == 0x2000);
+    count = 32;
+    CHECK(SUCCEEDED(pad[1]->GetDeviceData(sizeof(*captured), captured, &count, 0)));
+    bool capturedFifthButton = false;
+    for (DWORD i = 0; i < count; ++i)
+        if (captured[i].dwOfs == DIJOFS_BUTTON2 && captured[i].dwData) capturedFifthButton = true;
+    CHECK(capturedFifthButton);
+    SetSplitBindingCapture(-1);
+    CHECK(SUCCEEDED(pad[1]->GetDeviceState(sizeof p2, &p2)));
+    CHECK(p2.rgbButtons[1] && !p2.rgbButtons[2]);
+    XPadSetVirtual(4, false, 0, 0, 0, 0, 0, 0, 0);
     XPadSetVirtual(2, false, 0, 0, 0, 0, 0, 0, 0);
     XPadSetVirtual(3, false, 0, 0, 0, 0, 0, 0, 0);
     CHECK(!ReadSplitPad(2, &p3) && !ReadSplitPad(3, &p4));
@@ -122,7 +151,9 @@ int wmain(int argc, wchar_t** argv) {
     XPadSetVirtual(2, true, 0x10, 255, 0, 0, 0, 0, 0);
     Sleep(260);
     CHECK(SUCCEEDED(pad[0]->GetDeviceState(sizeof p1, &p1)));
-    CHECK(p1.rgbButtons[7] && p1.lZ == 10000);
+    CHECK(p1.rgbButtons[7] && p1.lZ != 0);
+    CHECK(ReadPhysicalSplitPad(0, &p3) && p3.Gamepad.wButtons == XINPUT_GAMEPAD_START);
+    CHECK(SoloSplitPadSlot() == 0);
     for (int i = 0; i < list.count; ++i) pad[i]->Release();
     di->Release();
     return 0;

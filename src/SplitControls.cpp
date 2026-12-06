@@ -2,6 +2,7 @@
 #include "SplitControlState.h"
 #include "FourPlayersRace.h"
 #include "SplitMenu.h"
+#include "ExtraPadBindings.h"
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
 #include <cstring>
@@ -51,6 +52,7 @@ void MapExtraPad(int seat, const XINPUT_STATE& pad) {
         if (index != slot || type < 0x14 || type > 0x16) continue;
         alignas(4) BYTE record[0x270];
         std::memcpy(record, source, sizeof(record));
+        CopyPhysicalPadBindings(SplitSeatPadSlot(seat), record);
         std::memcpy(record + 8, &idle, 12);
         DIJOYSTATE2& buttons = reinterpret_cast<DIJOYSTATE2*>(0x71D8A8)[slot];
         DIJOYSTATE2& axes = sampled[slot];

@@ -20,6 +20,13 @@ struct DIJOYSTATE2;
 bool ConvertSplitPad(IDirectInputDevice8A* model, const XINPUT_STATE& pad, DIJOYSTATE2& result);
 void SetRaceRumble(int localPlayers, const XINPUT_VIBRATION (&motors)[4]);
 // Used when building the controller configuration tabs. Includes idle devices.
+constexpr int kSplitPadPositions = 5;
+unsigned SplitPositionRevision();
+int SplitSeatPadSlot(int seat);
+int SoloSplitPadSlot();
+bool ReadPhysicalSplitPad(int slot, XINPUT_STATE* out);
+// Extra setup tabs borrow the second native joystick for button/axis capture.
+void SetSplitBindingCapture(int physicalSlot);
 bool GetSplitPadName(int slot, char* name, size_t capacity);
 
 // Supplies a synthetic physical pad to the integration test. Indices 0..5.

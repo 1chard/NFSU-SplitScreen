@@ -175,27 +175,90 @@ def build_countdown_asset(source, destination, codec):
     destination.write_bytes(codec.literal_jdlz(b"".join(rebuilt)))
 
 
+def add_tab_arrows(package, options, codec):
+    source = dict(codec.chunks(options[8:]))
+    resources = dict(codec.chunks(source[b"Res\xcc"]))
+    templates = {}
+    for kind, obj in codec.chunks(source[b"Obj\xcc"]):
+        if kind == b"FOb\xea":
+            desc = dict(codec.fields(dict(codec.chunks(obj))[b"ObjD"]))
+            templates[desc[b"On"].rstrip(b"\0")] = obj
+
+    sections = dict(codec.chunks(package[8:]))
+    target = dict(codec.chunks(sections[b"Res\xcc"]))
+    count, = struct.unpack_from("<I", target[b"RsRq"])
+    request = bytearray(target[b"RsRq"])
+    names = target[b"RsNm"].rstrip(b"\0") + b"\0"
+    left = dict(codec.chunks(templates[b"option1_arrow_L"]))
+    left_desc = dict(codec.fields(left[b"ObjD"]))
+    source_index, = struct.unpack_from("<I", left_desc[b"OP"], 12)
+    entry_offset = 4 + 24 * source_index
+    entry = bytearray(resources[b"RsRq"][entry_offset:entry_offset + 24])
+    texture = resources[b"RsNm"][struct.unpack_from("<I", entry, 4)[0]:].split(b"\0", 1)[0]
+    if not texture.endswith(b"\\scrolling_arrow.tga"):
+        raise ValueError("Unexpected native arrow texture")
+    struct.pack_into("<I", entry, 4, len(names))
+    names += texture + b"\0"
+    target[b"RsNm"] = names + bytes(-len(names) % 4)
+    struct.pack_into("<I", request, 0, count + 1)
+    target[b"RsRq"] = request + entry
+    sections[b"Res\xcc"] = b"".join(codec.chunk(k, v) for k, v in target.items())
+    header = bytearray(sections[b"PkHd"])
+    root_count, = struct.unpack_from("<I", header, 12)
+    struct.pack_into("<II", header, 8, count + 1, root_count + 2)
+    sections[b"PkHd"] = header
+
+    clones = []
+    for index, (side, name, x) in enumerate(((b"L", "TabPageLeft", -319),
+                                              (b"R", "TabPageRight", 267))):
+        chunks = list(codec.chunks(templates[b"option1_arrow_" + side]))
+        desc = dict(codec.fields(dict(chunks)[b"ObjD"]))
+        desc[b"On"] = codec.string(name)
+        # Start hidden until the active page has a destination. The FE image
+        # keeps the sprite orientation from the source's transform.
+        desc[b"OP"] = struct.pack("<IIII", 0xf0100 + index, codec.name_hash(name),
+                                  0x40000001, count)
+        state = bytearray(desc[b"SA"])
+        struct.pack_into("<ff", state, 28, x, -132)
+        struct.pack_into("<ff", state, 56, 22, 22)
+        desc[b"SA"] = state
+        obj = codec.chunk(b"ObjD", b"".join(codec.field(k, v) for k, v in desc.items()))
+        # The stock appear/press tracks resize the original menu button.
+        # This indicator only needs an Init script and its static rest pose.
+        init = next(dict(codec.fields(body)) for tag, body in chunks
+                    if tag == b"Scrp" and dict(codec.fields(body))[b"Sn"].rstrip(b"\0") == b"Init")
+        obj += codec.chunk(b"Scrp", codec.field(b"Sn", init[b"Sn"]) +
+                          codec.field(b"Sh", init[b"Sh"][:12] + bytes(4)))
+        clones.append(codec.chunk(b"FOb\xea", obj))
+    objects = list(codec.chunks(sections[b"Obj\xcc"]))
+    sections[b"Obj\xcc"] = codec.chunk(*objects[0]) + b"".join(clones) + b"".join(
+        codec.chunk(*obj) for obj in objects[1:])
+    return codec.chunk(package[:4], b"".join(codec.chunk(k, v) for k, v in sections.items()))
+
+
 def build_menu_asset(source, destination, codec):
     data = source.read_bytes()
     if hashlib.sha256(data).hexdigest() != "76f368d5e5e30f96a8182bf457dba4491395e075c3f336d86a32012b56e16f90":
         raise ValueError(f"Unsupported original menu: {source}")
-    blocks = []
-    replaced = 0
-    for tag, payload in codec.chunks(codec.decompress(data)):
-        block = codec.chunk(tag, payload)
+    original = list(codec.chunks(codec.decompress(data)))
+    packages = {}
+    for index, (tag, payload) in enumerate(original):
         if tag == struct.pack("<I", 0x30210) and payload[4:8] == b"JDLZ":
             package = codec.decompress(payload[4:])
-            if package[40:104].split(b"\0", 1)[0] == b"MU_Main_PC.fng":
-                menu = codec.add_row(package, options=False)
-                compressed = codec.literal_jdlz(menu)
-                if codec.decompress(compressed) != menu:
-                    raise ValueError("Invalid compressed main menu")
-                block = codec.chunk(tag, payload[:4] + compressed + bytes(-len(compressed) % 4))
-                block += codec.chunk(bytes(4), bytes((len(payload) - len(block)) % 128))
-                replaced += 1
-        blocks.append(block)
-    if replaced != 1:
-        raise ValueError(f"Expected one MU_Main_PC.fng, found {replaced}")
+            packages[package[40:104].split(b"\0", 1)[0]] = index, package
+    blocks = [codec.chunk(*item) for item in original]
+    options = packages[b"MU_QuickRaceOptions_PC.fng"][1]
+    for name in (b"MU_Main_PC.fng", b"PC_keyboard_config.fng", b"PC_joypad_config.fng",
+                 b"PC_wheel_config.fng"):
+        index, package = packages[name]
+        menu = (codec.add_row(package, options=False) if name == b"MU_Main_PC.fng"
+                else add_tab_arrows(package, options, codec))
+        compressed = codec.literal_jdlz(menu)
+        if codec.decompress(compressed) != menu:
+            raise ValueError(f"Invalid compressed menu {name!r}")
+        tag, payload = original[index]
+        block = codec.chunk(tag, payload[:4] + compressed + bytes(-len(compressed) % 4))
+        blocks[index] = block + codec.chunk(bytes(4), bytes((len(payload) - len(block)) % 128))
     destination.write_bytes(codec.literal_jdlz(b"".join(blocks)))
 
 

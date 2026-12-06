@@ -1,4 +1,5 @@
 #include "SplitGarage.h"
+#include "FrontendVisibility.h"
 #include "FourPlayerGarage.h"
 #include "SplitMenu.h"
 #include <algorithm>
@@ -90,16 +91,6 @@ void GarageLabel(const char* package, DWORD label, const char* caption) {
     }
 }
 
-void SetGarageVisible(const char* package, DWORD key, bool visible) {
-    // Native FE package helpers recursively update a group's children.
-    const DWORD action = visible ? 0x495FC0 : 0x495F70;
-    __asm {
-        mov esi, package
-        mov edi, key
-        call action
-    }
-}
-
 void UpdateJoinPrompt(void* screen) {
     const char* package = *reinterpret_cast<const char**>(static_cast<BYTE*>(screen) + 0x0C);
     constexpr DWORD group = 0x7AF8FE3F; // PromptForJoyPort
@@ -107,12 +98,12 @@ void UpdateJoinPrompt(void* screen) {
     constexpr DWORD upperBackground = 0x4CD8163B; // JoyPrompt_BG_p1
     const int port = joinedSeats - (secondPair ? 2 : 0);
     const bool waiting = port >= 0 && port < GaragePorts();
-    SetGarageVisible(package, group, waiting);
+    SetFrontendObjectVisible(package, group, waiting);
     if (!waiting) return;
     // Both halves wait for the first controller in each pair. Once it joins,
     // uncover its garage while the second controller is assigned.
-    SetGarageVisible(package, captions[1 - port], false);
-    if (port == 1) SetGarageVisible(package, upperBackground, false);
+    SetFrontendObjectVisible(package, captions[1 - port], false);
+    if (port == 1) SetFrontendObjectVisible(package, upperBackground, false);
     GarageLabel(package, captions[port], joinPrompt[joinedSeats]);
 }
 

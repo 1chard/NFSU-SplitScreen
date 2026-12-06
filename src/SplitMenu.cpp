@@ -49,7 +49,7 @@ void DrawPlayerCount() {
 // horizontal input on the screen tick, once per press, while this row owns focus.
 int PlayerDirection() {
     XINPUT_STATE state{};
-    ReadSplitPad(0, &state);
+    ReadPhysicalSplitPad(SoloSplitPadSlot(), &state);
     const auto& pad = state.Gamepad;
     bool left = (pad.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) || pad.sThumbLX < -16000;
     bool right = (pad.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) || pad.sThumbLX > 16000;

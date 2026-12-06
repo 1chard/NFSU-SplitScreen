@@ -91,22 +91,22 @@ int main() {
     if (sonyLow != 255 || sonyHigh != 128 || xboxLow || xboxHigh != 1) return 20;
 
     sony = false;
-    if (ReadSplitPad(0, &pad) || !ReadSplitPad(1, &pad) || pad.Gamepad.wButtons != xboxButtons) return 5;
+    if (!ReadSplitPad(0, &pad) || pad.Gamepad.wButtons != xboxButtons || ReadSplitPad(1, &pad)) return 5;
     if (sonyLow || sonyHigh || xboxHigh != 1) return 11;
     if (sonyLightSeat != -1) return 22;
     SetRaceRumble(1, solo);
     if (xboxLow != 1 || xboxHigh != 0) return 12;
     SetRaceRumble(2, split);
-    if (xboxLow != 0 || xboxHigh != 1) return 13;
+    if (xboxLow != 1 || xboxHigh != 32768 / 65535.0f) return 13;
     const XINPUT_VIBRATION stop[4]{};
     SetRaceRumble(0, stop);
     if (xboxLow || xboxHigh) return 14;
     ds4 = sony = true;
-    if (!HasLabel(0, "DualShock 4") || !HasLabel(1, "Xbox 360")) return 6;
+    if (!HasLabel(1, "DualShock 4") || !HasLabel(0, "Xbox 360")) return 6;
     xbox = sony = false;
     if (!HasLabel(0, "") || !HasLabel(1, "")) return 7;
     xbox = true;
-    if (!HasLabel(0, "Xbox 360") || !HasLabel(1, "")) return 8;
+    if (!HasLabel(1, "") || !HasLabel(0, "Xbox 360")) return 8;
     ds4 = false;
     sony = true;
     if (!HasLabel(1, "DualSense") || sonyLightSeat != 1) return 23;
@@ -145,6 +145,10 @@ int main() {
     XPadSetVirtual(1, true, XINPUT_GAMEPAD_A, 0, 0, 0, 0, 0, 0);
     if (!ReadSplitPad(2, &pad) || pad.Gamepad.wButtons != XINPUT_GAMEPAD_A ||
         !ReadSplitPad(3, &pad) || pad.Gamepad.wButtons != XINPUT_GAMEPAD_START) return 32;
+    if (SplitSeatPadSlot(2) != 3 || SplitSeatPadSlot(3) != 2) return 35;
     EndSplitJoin();
+    if (SplitSeatPadSlot(2) != 2 || !ReadPhysicalSplitPad(3, &pad) ||
+        pad.Gamepad.wButtons != XINPUT_GAMEPAD_A) return 36;
+    if (!HasLabel(1, "DualSense") || !HasLabel(0, "Xbox 360")) return 37;
     return 0;
 }

@@ -28,7 +28,7 @@ Player 1 races in the top half and Player 2 in the bottom half. Each player sees
 2. Choose **Circuit**, **Sprint**, **Drag** or **Drift**. Each pair assigns its controllers with **Start** when prompted in the garage.
 3. P1 and P2 choose their cars first. P3 then chooses alone in a three-player race. With four players, P3 and P4 choose together. Each pair also selects its transmissions in modes that offer a gearbox choice. Pick a track and start the race.
 
-The top row belongs to P1 and P2. P3 races on the bottom left. The bottom right is used only when P4 joins. P3 uses the first controller layout and P4 uses the second. Each driver has a separate camera and HUD. Choose **2** on the race mode screen to return to the horizontal split.
+The top row belongs to P1 and P2. P3 races on the bottom left. The bottom right is used only when P4 joins. Each driver's controls follow the controller used to join. Each driver has a separate camera and HUD. Choose **2** on the race mode screen to return to the horizontal split.
 
 ## Gamepads
 
@@ -36,7 +36,7 @@ A DualSense and an Xbox 360 controller can be used together. Both appear as sepa
 
 ![The Joypad Configuration menu showing both the DualSense and Xbox 360 tabs](docs/media/dualsense-xbox-360.png)
 
-The first two active controllers take the two virtual slots in order. The keyboard remains available. The mod reserves both slots at startup to support controllers connected later. **Options → Controls** shows one tab per connected controller, even when idle. Assigned controllers keep their bindings. Unassigned controllers receive a free slot when you open the menu. The virtual devices occupy the same slots a DirectInput wheel would use.
+The mod supports five controller slots and up to four local racers. Use **Options → Controller → Controller Setup** to edit a connected controller. On the tab bar, move right past the last native controller to see the connected controllers in positions 3–5. Select a tab and press the desired button on that controller when prompted. In the garage, pressing Start assigns that controller to a driver for the race and keeps its own bindings. Underground stores the first two controller layouts in the game profile. The mod saves edited layouts for controller slots 3–5 in `NFSUSplitScreen.controllers.ini` alongside the ASI.
 
 On PlayStation controllers, Cross, Circle, Square, and Triangle correspond to A, B, X, and Y. Options maps to Start, and Share or Create maps to Back. The D-pad is exposed as a POV hat, and both sticks retain both axes. The DirectInput adapter exposes a combined Z axis and separate channels for R2/RT and L2/LT. The game profile determines which axes control acceleration and braking.
 
