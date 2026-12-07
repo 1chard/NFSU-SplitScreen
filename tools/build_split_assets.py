@@ -13,12 +13,38 @@ def quadrant_hud(top, seat, codec):
     x_offset = -160 if seat % 2 == 0 else 160
     y_offset = 240 if seat >= 2 else 0
 
+    # Scale the offsets of the text around its backing, just like the artwork.
+    # A group already scales its children's local coordinates.
+    text_anchors = {
+        b"LapText": b"LapCounterBacking_1",
+        b"LapNumber": b"LapCounterBacking_1",
+        b"NumberLaps": b"LapCounterBacking_1",
+        b"POSITION": b"PositionBacking",
+        b"CurrentLapTimeText": b"LapCounterBacking_2",
+        b"CurrentLapTime": b"LapCounterBacking_2",
+        b"LeaderText_1": b"LBBacking_1",
+        b"LBData_1": b"LBBacking_1",
+        b"3rdPersonSpeed": b"rpm_fill",
+        b"3rdPersonGear": b"rpm_fill",
+        b"3rdPersonSpeedUnits": b"rpm_fill",
+    }
+    anchor_names = set(text_anchors.values())
+    objects = dict(codec.chunks(top[8:]))[b"Obj\xcc"]
+    anchors_y = {}
+    for tag, obj in codec.chunks(objects):
+        if tag == b"FOb\xea":
+            desc = dict(codec.fields(dict(codec.chunks(obj))[b"ObjD"]))
+            label = desc[b"On"].rstrip(b"\0")
+            if label in anchor_names:
+                anchors_y[label] = struct.unpack_from("<f", desc[b"SA"], 32)[0]
+
     def transform_object(obj):
         sections = list(codec.chunks(obj))
         descriptor = dict(codec.fields(dict(sections)[b"ObjD"]))
         if b"PA" in descriptor:
             return obj  # Child positions and animation derive from their group.
         label = descriptor[b"On"].rstrip(b"\0")
+        anchor = anchors_y[text_anchors[label]] if label in text_anchors else None
         # The front end normally hides these by the two stock package names.
         # Keep the objects available to the HUD controller in Circuit clones.
         hidden = label.startswith((b"SP_", b"Style_"))
@@ -38,6 +64,8 @@ def quadrant_hud(top, seat, codec):
                             y = -8192
                         elif marker:
                             x, y = -240, -44
+                        elif anchor is not None:
+                            y = anchor + (y - anchor) * 0.5
                         struct.pack_into("<ff", value, 28, x * 0.5 + x_offset, y + y_offset)
                         width, height = struct.unpack_from("<ff", value, 56)
                         struct.pack_into("<ff", value, 56, width * 0.5, height * 0.5)
@@ -49,6 +77,8 @@ def quadrant_hud(top, seat, codec):
                             x, y = struct.unpack_from("<ff", value, i + 4)
                             if target == 7:
                                 x = x * 0.5 + (x_offset if i == 0 else 0)
+                                if anchor is not None:
+                                    y = (anchor + y) * 0.5 if i == 0 else y * 0.5
                                 y += y_offset if i == 0 else 0
                                 if hidden and i == 0:
                                     y = -8192
