@@ -13,9 +13,9 @@ def quadrant_hud(top, seat, codec):
     x_offset = -160 if seat % 2 == 0 else 160
     y_offset = 240 if seat >= 2 else 0
 
-    # Scale the offsets of the text around its backing, just like the artwork.
+    # Scale the vertical offsets of related elements around a common backing.
     # A group already scales its children's local coordinates.
-    text_anchors = {
+    vertical_anchors = {
         b"LapText": b"LapCounterBacking_1",
         b"LapNumber": b"LapCounterBacking_1",
         b"NumberLaps": b"LapCounterBacking_1",
@@ -24,11 +24,15 @@ def quadrant_hud(top, seat, codec):
         b"CurrentLapTime": b"LapCounterBacking_2",
         b"LeaderText_1": b"LBBacking_1",
         b"LBData_1": b"LBBacking_1",
+        b"SP_DRIFT_TOTAL": b"PositionBacking",
+        b"Style_TotalDrift_Title": b"PositionBacking",
+        b"Style_Point_Backing": b"PositionBacking",
+        b"Style_Point_Backing_02": b"PositionBacking",
         b"3rdPersonSpeed": b"rpm_fill",
         b"3rdPersonGear": b"rpm_fill",
         b"3rdPersonSpeedUnits": b"rpm_fill",
     }
-    anchor_names = set(text_anchors.values())
+    anchor_names = set(vertical_anchors.values())
     objects = dict(codec.chunks(top[8:]))[b"Obj\xcc"]
     anchors_y = {}
     for tag, obj in codec.chunks(objects):
@@ -44,10 +48,7 @@ def quadrant_hud(top, seat, codec):
         if b"PA" in descriptor:
             return obj  # Child positions and animation derive from their group.
         label = descriptor[b"On"].rstrip(b"\0")
-        anchor = anchors_y[text_anchors[label]] if label in text_anchors else None
-        # The front end normally hides these by the two stock package names.
-        # Keep the objects available to the HUD controller in Circuit clones.
-        hidden = label.startswith((b"SP_", b"Style_"))
+        anchor = anchors_y[vertical_anchors[label]] if label in vertical_anchors else None
         marker = label == b"track_map_placeholder"
         result = []
         for tag, body in sections:
@@ -60,9 +61,7 @@ def quadrant_hud(top, seat, codec):
                     if key == b"SA":
                         value = bytearray(value)
                         x, y = struct.unpack_from("<ff", value, 28)
-                        if hidden:
-                            y = -8192
-                        elif marker:
+                        if marker:
                             x, y = -240, -44
                         elif anchor is not None:
                             y = anchor + (y - anchor) * 0.5
@@ -80,8 +79,6 @@ def quadrant_hud(top, seat, codec):
                                 if anchor is not None:
                                     y = (anchor + y) * 0.5 if i == 0 else y * 0.5
                                 y += y_offset if i == 0 else 0
-                                if hidden and i == 0:
-                                    y = -8192
                             else:
                                 x, y = x * 0.5, y * 0.5
                             struct.pack_into("<ff", value, i + 4, x, y)
@@ -119,7 +116,9 @@ def quadrant_hud(top, seat, codec):
             desc = dict(codec.fields(dict(codec.chunks(obj))[b"ObjD"]))
             if b"PA" in desc:
                 continue
-            drift = desc[b"On"].startswith(b"Drift_")
+            # Keep the native drift objects addressable in every mode.
+            # PositionHud moves their roots offscreen outside Drift.
+            drift = desc[b"On"].startswith((b"Drift_", b"SP_", b"Style_"))
             for tag, data, block in contents(codec.chunks(obj), offset, 8):
                 if tag not in (b"ObjD", b"Scrp"):
                     continue

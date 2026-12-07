@@ -211,6 +211,45 @@ void __cdecl DrawHudAndExtraMaps(int first, int second) {
     }
 }
 
+int __cdecl DriftGap(const BYTE* player) {
+    const auto scoreRecord = reinterpret_cast<const BYTE* (__cdecl*)(int)>(0x43EA50);
+    const auto scoreOf = [scoreRecord](const BYTE* racer) {
+        const auto car = *reinterpret_cast<const BYTE* const*>(racer + 4);
+        const auto record = car ? scoreRecord(*reinterpret_cast<const short*>(car + 0x0A)) : nullptr;
+        return record ? static_cast<int>(*reinterpret_cast<const float*>(record + 0x10)) : 0;
+    };
+
+    // Ahead of the field, show the margin over second place. Otherwise show
+    // the deficit to the leader. In either case compare with the best rival.
+    int bestRival = 0;
+    for (int seat = 0; seat < 4; ++seat) {
+        const auto rival = static_cast<const BYTE*>(FourPlayerAt(seat));
+        if (rival && rival != player) bestRival = (std::max)(bestRival, scoreOf(rival));
+    }
+    return scoreOf(player) - bestRival;
+}
+
+// EBX is the player and ECX carries the signed score to the native formatter.
+__declspec(naked) void HudDriftGap() {
+    __asm {
+        cmp byte ptr ds:[0078A345h], 0
+        je stock
+        call FourPlayersActive
+        test al, al
+        jz stock
+        push ebx
+        call DriftGap
+        add esp, 4
+        mov ecx, eax
+        push 04A2E36h
+        ret
+    stock:
+        mov eax, ds:[0078A410h]
+        push 04A2DF7h
+        ret
+    }
+}
+
 int __cdecl RaceGap(const BYTE* player) {
     const auto race = *reinterpret_cast<const BYTE* const*>(0x73619C);
     if (!race || *reinterpret_cast<const int*>(race + 0x24) < 2) return 0;
@@ -347,6 +386,7 @@ bool InstallFourPlayerHud(PadLog log) {
     auto rpm = reinterpret_cast<BYTE*>(0x4A1097);
     auto markers = reinterpret_cast<BYTE*>(0x58EC9B);
     auto gap = reinterpret_cast<BYTE*>(0x4A2E50);
+    auto driftGap = reinterpret_cast<BYTE*>(0x4A2DF2);
     const BYTE originalRpm[] = {0xD9, 0x05, 0x2C, 0xCD, 0x6C, 0x00};
     const BYTE originalMarkers[] = {0x83, 0xF9, 0x02, 0x0F, 0x85, 0xDE, 0x01, 0x00, 0x00};
     if (std::memcmp(rpm, originalRpm, sizeof originalRpm) ||
@@ -355,14 +395,16 @@ bool InstallFourPlayerHud(PadLog log) {
         return false;
     }
     const BYTE originalGap[] = {0xA1, 0xB4, 0x61, 0x73, 0x00};
-    if (std::memcmp(gap, originalGap, sizeof originalGap)) {
+    const BYTE originalDriftGap[] = {0xA1, 0x10, 0xA4, 0x78, 0x00};
+    if (std::memcmp(gap, originalGap, sizeof originalGap) ||
+        std::memcmp(driftGap, originalDriftGap, sizeof originalDriftGap)) {
         log("Four-player HUD: incompatible race gap calculation");
         return false;
     }
     struct PatchRange { BYTE* address; size_t size; DWORD protection; };
     PatchRange ranges[] = {{page, 0x1000}, {name, sizeof originalName}, {overlay, 5},
                            {rpm, sizeof originalRpm}, {markers, sizeof originalMarkers},
-                           {gap, sizeof originalGap}};
+                           {gap, sizeof originalGap}, {driftGap, sizeof originalDriftGap}};
     size_t writable = 0;
     for (auto& range : ranges) {
         if (!VirtualProtect(range.address, range.size, PAGE_EXECUTE_READWRITE, &range.protection)) break;
@@ -382,6 +424,7 @@ bool InstallFourPlayerHud(PadLog log) {
         branch(rpm, sizeof originalRpm, 0xE9, reinterpret_cast<uintptr_t>(QuadrantRpmWidth));
         branch(markers, sizeof originalMarkers, 0xE9, reinterpret_cast<uintptr_t>(LocalMapMarkers));
         branch(gap, sizeof originalGap, 0xE9, reinterpret_cast<uintptr_t>(HudRaceGap));
+        branch(driftGap, sizeof originalDriftGap, 0xE9, reinterpret_cast<uintptr_t>(HudDriftGap));
         for (const auto& range : ranges)
             FlushInstructionCache(GetCurrentProcess(), range.address, range.size);
         hudLog = log;
