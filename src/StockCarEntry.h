@@ -3,11 +3,11 @@
 #include <cstring>
 #include "StockCarPaint.h"
 
-// The native selector builds the CUSTOMIZABLE rows from per-profile records.
-// Their keys survive tuning, so compare the backing record to a fresh factory
-// record before the selector's player-specific paint reaches the preview.
-inline bool IsStockCarEntry(const BYTE* row, int port) {
-    if (!row || port < 0 || port > 1) return false;
+// Local Split-Screen copies the primary profile to the second selector and
+// repaints that copy. Read the primary record for either selector so a native
+// alternate paint cannot hide a stock car or disguise a customized one.
+inline bool IsStockCarEntry(const BYTE* row) {
+    if (!row) return false;
     const int model = *reinterpret_cast<const int*>(row + 0x10);
     const BYTE* models = *reinterpret_cast<const BYTE* const*>(0x734588);
     if (!models || model < 0 || model >= 35) return false;
@@ -16,7 +16,7 @@ inline bool IsStockCarEntry(const BYTE* row, int port) {
     if (key != reinterpret_cast<Hash>(0x4F42F0)("CUSTOMIZABLE_%s", models + model * 0xC90))
         return false;
 
-    const BYTE* profile = reinterpret_cast<const BYTE*>(0x758C28 + port * 0xF944);
+    const BYTE* profile = reinterpret_cast<const BYTE*>(0x758C28);
     const int count = *reinterpret_cast<const int*>(profile + 0x61D8);
     if (count < 1 || count > 20) return false;
     for (int i = 0; i < count; ++i) {

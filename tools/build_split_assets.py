@@ -265,6 +265,39 @@ def add_tab_arrows(package, options, codec):
     return codec.chunk(package[:4], b"".join(codec.chunk(k, v) for k, v in sections.items()))
 
 
+def extend_garage_header(package, codec):
+    objects_tag = b"Obj\xcc"
+    object_tag = b"FOb\xea"
+    blue_panel = 0x126AE
+    replaced_panels = {0x126AF, 0xCD24C, 0xCD24D, 0x126BD, 0x126BE}
+
+    def update_panel(obj):
+        sections = dict(codec.chunks(obj))
+        fields = dict(codec.fields(sections[b"ObjD"]))
+        object_id, = struct.unpack_from("<I", fields[b"OP"])
+        if object_id == blue_panel:
+            # The parent is centered at x=-34 and rotated 180 degrees.
+            state = bytearray(fields[b"SA"])
+            struct.pack_into("<f", state, 28, -34)
+            struct.pack_into("<f", state, 56, 640)
+            fields[b"SA"] = state
+        elif object_id in replaced_panels:
+            flags = bytearray(fields[b"OP"])
+            struct.pack_into("<I", flags, 8, struct.unpack_from("<I", flags, 8)[0] | 1)
+            fields[b"OP"] = flags
+        else:
+            return obj
+        sections[b"ObjD"] = b"".join(codec.field(k, v) for k, v in fields.items())
+        return b"".join(codec.chunk(k, v) for k, v in sections.items())
+
+    sections = dict(codec.chunks(package[8:]))
+    sections[objects_tag] = b"".join(
+        codec.chunk(kind, update_panel(obj) if kind == object_tag else obj)
+        for kind, obj in codec.chunks(sections[objects_tag])
+    )
+    return codec.chunk(package[:4], b"".join(codec.chunk(k, v) for k, v in sections.items()))
+
+
 def build_menu_asset(source, destination, codec):
     data = source.read_bytes()
     if hashlib.sha256(data).hexdigest() != "76f368d5e5e30f96a8182bf457dba4491395e075c3f336d86a32012b56e16f90":
@@ -277,11 +310,15 @@ def build_menu_asset(source, destination, codec):
             packages[package[40:104].split(b"\0", 1)[0]] = index, package
     blocks = [codec.chunk(*item) for item in original]
     options = packages[b"MU_QuickRaceOptions_PC.fng"][1]
-    for name in (b"MU_Main_PC.fng", b"PC_keyboard_config.fng", b"PC_joypad_config.fng",
-                 b"PC_wheel_config.fng"):
+    for name in (b"MU_Main_PC.fng", b"GarageMain_2P.fng", b"PC_keyboard_config.fng",
+                 b"PC_joypad_config.fng", b"PC_wheel_config.fng"):
         index, package = packages[name]
-        menu = (codec.add_row(package, options=False) if name == b"MU_Main_PC.fng"
-                else add_tab_arrows(package, options, codec))
+        if name == b"MU_Main_PC.fng":
+            menu = codec.add_row(package, options=False)
+        elif name == b"GarageMain_2P.fng":
+            menu = extend_garage_header(package, codec)
+        else:
+            menu = add_tab_arrows(package, options, codec)
         compressed = codec.literal_jdlz(menu)
         if codec.decompress(compressed) != menu:
             raise ValueError(f"Invalid compressed menu {name!r}")

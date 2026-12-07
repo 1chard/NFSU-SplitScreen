@@ -188,6 +188,8 @@ void WriteMotors(int pad, WORD low, WORD high) {
 }
 bool g_present[kMaxPads];
 bool manualSeats, primeJoin, enterHeld, escapeHeld;
+bool splitTrackInput, primeTrackInput;
+WORD heldTrackButtons[kMaxPads]{};
 int keyboardOwner = -1;
 WORD joinButtons[kMaxPads]{};
 DWORD g_lastScan;
@@ -288,6 +290,26 @@ void RefreshOwners(XPadState (&states)[kMaxPads], bool configuring) {
 
 int SeatPad(int seat) {
     return manualSeats ? seatPads[seat] : physicalPads[seat];
+}
+
+// The shared track and race-options screens use the native FE scanner.
+// Forward menu buttons through its first device while keeping the selected
+// controllers bound to their race seats.
+void MergeTrackInput(XPadState& output, const XPadState (&states)[kMaxPads]) {
+    for (int source : physicalPads) {
+        if (source < 0 || source == seatPads[0] || source == seatPads[1]) continue;
+        const auto& pad = states[source];
+        WORD buttons = pad.buttons;
+        if (pad.thumbLX < -stickDeadZone) buttons |= XB_DPAD_LEFT;
+        if (pad.thumbLX > stickDeadZone) buttons |= XB_DPAD_RIGHT;
+        if (pad.thumbLY < -stickDeadZone) buttons |= XB_DPAD_DOWN;
+        if (pad.thumbLY > stickDeadZone) buttons |= XB_DPAD_UP;
+        // In particular, wait for the garage's last confirmation to be released.
+        auto& held = heldTrackButtons[source];
+        held = primeTrackInput ? buttons : held & buttons;
+        output.buttons |= buttons & ~held;
+    }
+    primeTrackInput = false;
 }
 
 int DefaultSoloSlot() {
@@ -603,6 +625,9 @@ private:
             }
         }
         if (source >= 0 && g_present[source]) pad = states[source];
+        if (gameInput && manualSeats && splitTrackInput && device_ == 0 &&
+            *reinterpret_cast<const int*>(0x77A920) == 3 &&
+            *reinterpret_cast<const int*>(0x777B4C) == 4) MergeTrackInput(pad, states);
         if (generation_ != captureGeneration) {
             generation_ = captureGeneration;
             queued_ = 0;
@@ -786,6 +811,7 @@ void BeginSplitJoin() {
     }
     std::fill(std::begin(seatPads), std::end(seatPads), -1);
     manualSeats = true;
+    splitTrackInput = false;
     keyboardOwner = -1;
 
     primeJoin = true;
@@ -805,7 +831,16 @@ void EndSplitJoin() {
         std::fill(std::begin(seatPads), std::end(seatPads), -1);
     }
     manualSeats = false;
+    splitTrackInput = false;
     keyboardOwner = -1;
+    ReleaseSRWLockExclusive(&g_routeLock);
+}
+
+void EnableSplitTrackInput() {
+    AcquireSRWLockExclusive(&g_routeLock);
+    splitTrackInput = manualSeats;
+    primeTrackInput = true;
+    std::fill(std::begin(heldTrackButtons), std::end(heldTrackButtons), 0);
     ReleaseSRWLockExclusive(&g_routeLock);
 }
 

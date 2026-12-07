@@ -12,6 +12,7 @@ bool InstallXInputDevices(uintptr_t importSlot, bool nativeSony, PadLog log);
 // the four-player garage and race through the same physical assignment.
 void BeginSplitJoin();
 void EndSplitJoin();
+void EnableSplitTrackInput();
 int PollSplitJoin(int seat, bool focused);
 int SplitKeyboardSeat();
 bool ReadSplitPad(int seat, XINPUT_STATE* out);

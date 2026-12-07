@@ -14,9 +14,9 @@ Disable XtendedInput while using this mod. To restore the game's original contro
 ![Two players racing in a Circuit event with one view per player](docs/media/split-screen-circuit.gif)
 
 1. Connect the controllers you want to use.
-2. Open **Options → Controls** to assign each controller's race controls. Each player uses the bindings for their assigned slot.
-3. Choose **Split-Screen** under **Quick Race**, then choose **Circuit**.
-4. At car selection, the player named on screen presses **Start** (Xbox) or **Options** (PlayStation) on their controller. Press **Enter** to join with the keyboard. After joining, each player can choose a car and transmission while the next player joins. Then select the track and race options.
+2. Open **Options → Controller → Controller Setup** to configure each controller's race controls.
+3. In the main menu, choose **Split-Screen**, directly below **Quick Race**. Choose **Circuit**, **Sprint**, **Drag** or **Drift** on the next screen.
+4. At car selection, the player named on screen presses **Start** (Xbox) or **Options** (PlayStation) on their controller. One player per session can join with the keyboard by pressing **Enter** when prompted. After joining, each player can choose a car and transmission while the next player joins. Then select the track and race options.
 
 Player 1 races in the top half and Player 2 in the bottom half. Each player sees the starting countdown in their own view. The chase camera keeps the car at a scale similar to single-player races. The player who pauses controls the menu until the race resumes or ends.
 
@@ -26,17 +26,22 @@ Player 1 races in the top half and Player 2 in the bottom half. Each player sees
 
 1. Open **Split-Screen** and set the player count to **3** or **4** on the race mode screen. The default is **2**.
 2. Choose **Circuit**, **Sprint**, **Drag** or **Drift**. Each pair assigns its controllers with **Start** when prompted in the garage.
-3. P1 and P2 choose their cars first. P3 then chooses alone in a three-player race. With four players, P3 and P4 choose together. Each pair also selects its transmissions in modes that offer a gearbox choice. Pick a track and start the race.
+3. P1 and P2 choose their cars first. P3 then chooses alone in a three-player race. With four players, P3 and P4 choose together. Each pair also selects its transmissions in modes that offer a gearbox choice.
+4. After everyone is ready, controllers in positions 3–5 can also navigate the shared track selection and race options.
 
 The top row belongs to P1 and P2. P3 races on the bottom left. The bottom right is used only when P4 joins. Each driver's controls follow the controller used to join. Each driver has a separate camera and HUD. Choose **2** on the race mode screen to return to the horizontal split.
 
+The game mixes engine audio from the extra cars along with P1 and P2. In Drift, each HUD shows that player's score, multiplier and score gap. The garage picks contrasting paint for stock cars selected by P3 and P4. Customized cars keep their paint.
+
 ## Gamepads
 
-A DualSense and an Xbox 360 controller can be used together. Both appear as separate tabs under **Options → Controls**.
+A DualSense and an Xbox 360 controller can be used together. Both appear as separate tabs in **Controller Setup**.
 
 ![The Joypad Configuration menu showing both the DualSense and Xbox 360 tabs](docs/media/dualsense-xbox-360.png)
 
 The mod supports five controller slots and up to four local racers. Use **Options → Controller → Controller Setup** to edit a connected controller. On the tab bar, move right past the last native controller to see the connected controllers in positions 3–5. Select a tab and press the desired button on that controller when prompted. In the garage, pressing Start assigns that controller to a driver for the race and keeps its own bindings. Underground stores the first two controller layouts in the game profile. The mod saves edited layouts for controller slots 3–5 in `NFSUSplitScreen.controllers.ini` alongside the ASI.
+
+When a controller disconnects, controllers after it move up one position in Controller Setup. This can move an extra controller into one of the two native slots. A controller that reconnects goes to the next free position at the end of the list.
 
 On PlayStation controllers, Cross, Circle, Square, and Triangle correspond to A, B, X, and Y. Options maps to Start, and Share or Create maps to Back. The D-pad is exposed as a POV hat, and both sticks retain both axes. The DirectInput adapter exposes a combined Z axis and separate channels for R2/RT and L2/LT. The game profile determines which axes control acceleration and braking.
 

@@ -45,9 +45,14 @@ Choice choices[4]{};
 constexpr int bodyPaintOffset = 0x44C + 30 * sizeof(DWORD);
 struct PaintSelection {
     const BYTE* row{};
+    const void* playerThreePaint{};
     void* paint{};
 };
 PaintSelection paintSelection[2]{};
+
+void* BodyPaint(const BYTE* ride) {
+    return *reinterpret_cast<void* const*>(ride + bodyPaintOffset);
+}
 
 void InstallBodyPaint(BYTE* ride, void* paint) {
     // The native installer also increments the slot's revision and updates
@@ -61,31 +66,15 @@ void InstallBodyPaint(BYTE* ride, void* paint) {
     }
 }
 
-void* LookupBodyPaint(DWORD hash) {
-    void* result;
-    __asm {
-        push -1
-        push 0
-        push hash
-        push 30
-        push 0
-        mov eax, 0073AD40h
-        mov ecx, 0057CE10h
-        call ecx
-        mov result, eax
-    }
-    return result;
-}
 // Each selector owns its list for the lifetime of this garage visit.
-void* ExtraStockPaint(const BYTE* row, int port) {
+void* ExtraStockPaint(const BYTE* row, int port, const void* playerThreePaint) {
     if (!row) return nullptr;
     auto& selection = paintSelection[port];
-    if (selection.row != row) {
-        selection = {row, nullptr};
-        if (IsStockCarEntry(row, port)) {
-            const DWORD hash = StockCarPaintHash(*reinterpret_cast<const int*>(row + 0x10), port);
-            if (hash) selection.paint = LookupBodyPaint(hash);
-        }
+    if (selection.row != row || selection.playerThreePaint != playerThreePaint) {
+        selection = {row, playerThreePaint, nullptr};
+        if (IsStockCarEntry(row))
+            selection.paint = ContrastingStockPaint(BodyPaint(row + 0x10), BodyPaint(choices[0].ride),
+                                                    BodyPaint(choices[1].ride), playerThreePaint);
     }
     return selection.paint;
 }
@@ -165,16 +154,22 @@ void PairLabels(void* screen) {
     const char* selector = *reinterpret_cast<const char**>(static_cast<BYTE*>(screen) + 0x0C);
     GarageLabel("GarageMain_2P.fng", 0x83003E0D, secondPair ? "Player 3" : "Player 1");
     GarageLabel("GarageMain_2P.fng", 0x83003E0E, secondPair ? extraNames[1] : "Player 2");
-    GarageLabel(selector, 0xFF889714, secondPair ? "P3 READY" : "P1 READY");
-    GarageLabel(selector, 0x4C82D3D5, secondPair ? (GaragePorts() == 2 ? "P4 READY" : "") : "P2 READY");
+    GarageLabel(selector, 0xFF889714, secondPair ? "Player 3 Ready..." : "Player 1 Ready...");
+    const char* bottomReady = "Player 2 Ready...";
+    if (secondPair) bottomReady = GaragePorts() == 2 ? "Player 4 Ready..." : "";
+    GarageLabel(selector, 0x4C82D3D5, bottomReady);
 }
 
 bool __cdecl ConfirmPair(BYTE* screen) {
-    if (!FourPlayersRequested()) return true;
+    if (!FourPlayersRequested()) {
+        EnableSplitTrackInput();
+        return true;
+    }
     using CopyRide = void* (WINAPI*)(void*, const void*);
     using NameHash = DWORD (__cdecl*)(const char*, ...);
     const auto copy = reinterpret_cast<CopyRide>(0x4323F0);
     const auto hash = reinterpret_cast<NameHash>(0x4F42F0);
+    const void* playerThreePaint = nullptr;
     for (int port = 0; port < GaragePorts(); ++port) {
         const int seat = (secondPair ? 2 : 0) + port;
         Choice& choice = choices[seat];
@@ -184,7 +179,8 @@ bool __cdecl ConfirmPair(BYTE* screen) {
         if (!row) return false;
         copy(choice.ride, row + 0x10);
         if (secondPair) {
-            if (void* paint = ExtraStockPaint(row, port)) InstallBodyPaint(choice.ride, paint);
+            if (void* paint = ExtraStockPaint(row, port, playerThreePaint)) InstallBodyPaint(choice.ride, paint);
+            playerThreePaint = BodyPaint(choice.ride);
         }
         *reinterpret_cast<DWORD*>(choice.ride + 0x444) = hash("DUMMY_SKIN%d", seat + 1);
         *reinterpret_cast<DWORD*>(choice.ride + 0x448) = hash("DUMMY_WHEEL%d", seat + 1);
@@ -196,6 +192,7 @@ bool __cdecl ConfirmPair(BYTE* screen) {
     if (secondPair) {
         RestoreFirstPair();
         rosterReady = true;
+        EnableSplitTrackInput();
         return true;
     }
     // 0x4E141A tests the two car-ready and two transmission-ready flags.
@@ -269,25 +266,26 @@ bool LocalMode() {
 void UpdateExtraPreviews(const BYTE* selector) {
     BYTE* garage = FindScreen("GarageMain_2P.fng");
     if (!garage) return;
+    const void* playerThreePaint = nullptr;
     for (int port = 0; port < GaragePorts(); ++port) {
+        const BYTE* row = selector ? *reinterpret_cast<const BYTE* const*>(selector + 0x4C + port * 0x24) : nullptr;
+        void* paint;
+        if (selector) {
+            if (!row) continue;
+            paint = ExtraStockPaint(row, port, playerThreePaint);
+            playerThreePaint = paint ? paint : BodyPaint(row + 0x10);
+            if (!paint) continue;
+        } else {
+            if (!paintSelection[port].paint) continue;
+            // The native preview copies keep their original paints.
+            paint = BodyPaint(reinterpret_cast<const BYTE*>(port ? 0x748120 : 0x748850));
+        }
         BYTE* child = reinterpret_cast<BYTE**>(garage + 0x40)[port];
         BYTE* loader = child ? *reinterpret_cast<BYTE**>(child + 0x114) : nullptr;
         if (!loader) continue;
         BYTE* ride = loader + 0x10;
-        // 0x4B23B0 keeps the current native preview for each port here.
-        // These copies still have the original paint when backing out.
-        auto original = reinterpret_cast<const BYTE*>(port ? 0x748120 : 0x748850);
-        void* paint;
-        if (selector) {
-            const BYTE* row = *reinterpret_cast<const BYTE* const*>(selector + 0x4C + port * 0x24);
-            if (!row || *reinterpret_cast<const int*>(row + 0x10) != *reinterpret_cast<int*>(ride)) continue;
-            paint = ExtraStockPaint(row, port);
-            if (!paint) continue;
-        } else {
-            if (!paintSelection[port].paint) continue;
-            paint = *reinterpret_cast<void* const*>(original + bodyPaintOffset);
-        }
-        if (*reinterpret_cast<void**>(ride + bodyPaintOffset) == paint) continue;
+        if (row && *reinterpret_cast<const int*>(row + 0x10) != *reinterpret_cast<int*>(ride)) continue;
+        if (BodyPaint(ride) == paint) continue;
         alignas(16) BYTE painted[0x720];
         std::memcpy(painted, ride, sizeof painted);
         InstallBodyPaint(painted, paint);
@@ -353,6 +351,19 @@ DWORD Command(WORD pressed) {
     return 0;
 }
 
+enum MenuSound { menuLeft = 1, menuRight = 2, menuAccept = 5, menuBack = 6, menuStart = 7 };
+
+void PlayGarageSound(const void* screen, MenuSound sound) {
+    const auto package = *reinterpret_cast<const char* const*>(static_cast<const BYTE*>(screen) + 0x0C);
+    __asm {
+        push package
+        mov eax, sound
+        mov edx, 004F8340h
+        call edx
+        add esp, 4
+    }
+}
+
 void DispatchGarage(void* screen, DWORD message, void* object, DWORD mask, DWORD package) {
     if (secondPair && message == back && (mask == 1 || mask == 2)) {
         const int port = mask - 1;
@@ -396,7 +407,18 @@ void PollGarage(void* screen, DWORD package) {
         pending[seat] = 0;
         nextSeat = 1 - seat;
         garageLog("Car select P%d command %08lX", first + seat + 1, message);
+        const bool extraSeat = secondPair;
+        if (extraSeat && message == accept) PlayGarageSound(screen, menuAccept);
+        if (extraSeat && message == back) PlayGarageSound(screen, menuBack);
+        if (extraSeat && message == start) PlayGarageSound(screen, menuStart);
+        const auto gearbox = static_cast<const BYTE*>(screen) + 0x88 + seat * 0x1C;
+        const int selected = *reinterpret_cast<const int*>(gearbox + 4);
         DispatchGarage(screen, message, nullptr, 1u << seat, package);
+        // The car carousel plays its own sound. The transmission toggle
+        // updates its choice silently when we call the notification directly.
+        if (extraSeat && (message == left || message == right) &&
+            selected != *reinterpret_cast<const int*>(gearbox + 4))
+            PlayGarageSound(screen, message == left ? menuLeft : menuRight);
     }
 }
 
@@ -417,10 +439,12 @@ void __fastcall GarageNotification(void* screen, void*, DWORD message, void* obj
             const int claim = PollSplitJoin(joinedSeats, !primeJoinPanel && pid == GetCurrentProcessId());
             primeJoinPanel = false;
             if (claim < 0) {
+                if (secondPair) PlayGarageSound(screen, menuBack);
                 DispatchGarage(screen, back, nullptr, 1, package);
                 return;
             } else if (claim > 0) {
                 ++joinedSeats;
+                if (secondPair) PlayGarageSound(screen, menuStart);
                 UpdateJoinPrompt(screen);
                 PairLabels(screen);
                 primeButtons = true;
