@@ -14,6 +14,7 @@
 #include "ExtraPadBindings.h"
 #include "ControllerPresets.h"
 #include "SplitCountdown.h"
+#include "SplitAudio.h"
 #include "SplitGarage.h"
 #include "GameRumble.h"
 #include "FourPlayersRace.h"
@@ -92,10 +93,12 @@ void Install(HMODULE self) {
     if (InstallSplitRace(Log) && InstallSplitControls(Log) && InstallSplitGarage(Log) &&
         InstallSplitCountdown(Log) && InstallSplitMenu(Log)) {
         if (GuardExtraRumblePorts() && InstallFourPlayerInput(Log) && InstallFourPlayerHud(Log) &&
-            InstallFourPlayersRace(Log) && InstallFourPlayerGarage(Log))
+            InstallFourPlayersRace(Log) && InstallFourPlayerGarage(Log)) {
+            if (!InstallSplitAudio(Log)) Log("Additional split-screen audio unavailable on this build");
             EnableSplitPlayerSelection();
-        else
+        } else {
             Log("Additional split-screen players unavailable on this build");
+        }
         splitModule = self;
         splitReady = true;
     }

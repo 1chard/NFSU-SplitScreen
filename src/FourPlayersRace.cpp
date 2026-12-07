@@ -85,11 +85,11 @@ void MakeBindings() {
         0x431217, 0x431296, 0x434FA3, 0x435877, 0x435B63, 0x435BA6, 0x447793, 0x44BEC6,
         0x456C52, 0x47EC58, 0x47EC64, 0x47EC70, 0x47EC7C, 0x47EFF5, 0x47F039, 0x47F1AE,
         0x47F3C3, 0x47F533, 0x47F5C9, 0x47F61E, 0x47F786, 0x47F923, 0x47F983, 0x48BD7B,
-        0x5328BF, 0x5328CC, 0x570DFD, 0x5711A0, 0x579CA3, 0x58EBBB,
+        0x570DFD, 0x5711A0, 0x579CA3, 0x58EBBB,
     };
     Bind(order, 0x7361BC, players.inOrder);
     static constexpr uint order2[] = {
-        0x42B28F, 0x42B297, 0x5328D8, 0x5711B1,
+        0x42B28F, 0x42B297, 0x5711B1,
     };
     Bind(order2, 0x7361C0, players.inOrder + 1);
     static constexpr uint count[] = {
@@ -103,7 +103,7 @@ void MakeBindings() {
         0x435B93, 0x447784, 0x44779D, 0x44BE37, 0x47BBFA, 0x47BEF0, 0x47C1FB, 0x47EB43,
         0x47EC15, 0x47EFDA, 0x47F00C, 0x47F01F, 0x47F08A, 0x47F193, 0x47F1F6, 0x47F3A9,
         0x47F3E2, 0x47F51A, 0x47F560, 0x47F600, 0x47F666, 0x47F77B, 0x47F79B, 0x47F902,
-        0x47F950, 0x47F971, 0x47F9B1, 0x4C1F29, 0x5328B2, 0x579C96, 0x579CBB, 0x58EBA8,
+        0x47F950, 0x47F971, 0x47F9B1, 0x4C1F29, 0x579C96, 0x579CBB, 0x58EBA8,
     };
     Bind(count, 0x7361C4, &players.count);
     // PostRaceResults.fng contains four rows. Its constructor and refresh
@@ -341,6 +341,10 @@ void __stdcall DestroyPlayer(void* player) {
 } // namespace
 
 extern "C" bool FourPlayersActive() { return active; }
+int ExpandedRaceRosterSize() {
+    const int seats = SelectedSplitPlayers();
+    return FourPlayersRequested() && EntriesCount() == seats && HasHumanEntries(seats) ? seats : 0;
+}
 extern "C" int FourPlayerCreatingSeat() { return creating; }
 extern "C" void* FourPlayerAt(int seat) {
     if (seat < 0 || seat >= (active ? raceSeats : 2)) return nullptr;
