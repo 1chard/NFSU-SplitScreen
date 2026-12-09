@@ -16,6 +16,68 @@ BYTE* LocalCar(int seat) {
     return player ? Field<BYTE*>(player, 4) : nullptr;
 }
 
+bool EngineBlown(BYTE* car) {
+    bool blown;
+    __asm {
+        mov eax, car
+        mov edx, 0042A690h
+        call edx
+        mov blown, al
+    }
+    return blown;
+}
+
+// The stock race sound controller checks only its first two listener cars.
+// Feed the same one-shot engine failure cue for each additional local.
+void __cdecl UpdateExtraDragEngineSounds(BYTE* controller) {
+    static bool announced[2]{};
+    if (!FourPlayersActive() || !*reinterpret_cast<const BYTE*>(0x78A344)) {
+        std::fill(std::begin(announced), std::end(announced), false);
+        return;
+    }
+
+    const int phase = Field<int>(controller, 0x1C8);
+    const bool playing = Field<int>(controller, 0x1B0) == 4 && phase > 18 && phase <= 25;
+    for (int seat = 2; seat < 4; ++seat) {
+        auto car = LocalCar(seat);
+        bool& played = announced[seat - 2];
+        if (!car || !EngineBlown(car)) {
+            played = false;
+            continue;
+        }
+        // The native engine failure cue yields to the totaled-car cue.
+        if (!playing || played || car[0x874]) continue;
+
+        bool queued;
+        __asm {
+            mov eax, controller
+            xor edi, edi
+            mov edx, 00538170h
+            call edx
+            mov queued, al
+        }
+        if (queued) {
+            played = true;
+            audioLog("Split audio: queued blown engine cue for P%d", seat + 1);
+        }
+    }
+}
+
+__declspec(naked) void UpdateDragEngineSoundsHook() {
+    __asm {
+        mov eax, 005381B0h
+        call eax
+        pushfd
+        pushad
+        push esi
+        call UpdateExtraDragEngineSounds
+        add esp, 4
+        popad
+        popfd
+        ret
+    }
+}
+
 int __cdecl AudioRosterSize() {
     const int seats = ExpandedRaceRosterSize();
     return seats ? seats : *reinterpret_cast<const int*>(0x78A320);
@@ -221,6 +283,8 @@ bool InstallSplitAudio(PadLog log) {
          {0x8B, 0x0D, 0xC4, 0x61, 0x73, 0x00}},
         {0x52EA00, 0xE9, reinterpret_cast<uintptr_t>(UpdateSpatialSound), 10,
          {0x53, 0x56, 0x8B, 0xF1, 0x8B, 0x86, 0x04, 0x02, 0x00, 0x00}},
+        {0x5383E0, 0xE8, reinterpret_cast<uintptr_t>(UpdateDragEngineSoundsHook), 5,
+         {0xE8, 0xCB, 0xFD, 0xFF, 0xFF}},
     };
     for (const auto& patch : patches)
         if (std::memcmp(reinterpret_cast<const void*>(patch.site), patch.original, patch.size)) {
