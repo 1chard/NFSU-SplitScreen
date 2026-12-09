@@ -309,8 +309,11 @@ void __stdcall MakePlayers(void* race) {
         *reinterpret_cast<int*>(player + 0x10) = seat;
         *reinterpret_cast<int*>(player + 0x18) = FourPlayerView(seat);
         *reinterpret_cast<int*>(player + 0x1C) = 0;
-        auto transmission = FourPlayerTransmission(seat);
-        if (transmission == 0 || transmission == 1) player[0x23] = static_cast<BYTE>(transmission);
+        // In Drag the native profile already forces manual transmission.
+        if (!At<BYTE>(0x78A344)) {
+            const int transmission = FourPlayerTransmission(seat);
+            if (transmission == 0 || transmission == 1) player[0x23] = static_cast<BYTE>(transmission);
+        }
         sprintf_s(reinterpret_cast<char*>(player + 0x34), 16, "Player %d", seat + 1);
         Attach(cars[profile], player);
         Mirror();
@@ -319,6 +322,23 @@ void __stdcall MakePlayers(void* race) {
     if (raceSeats == 4)
         *reinterpret_cast<void**>(static_cast<BYTE*>(players.bySeat[3]) + 0x14) = players.bySeat[2];
     logger("Four players: %d human drivers attached", players.count);
+}
+
+// The physics constructor reloads the transmission from a two-seat table.
+// When it recreates an extra Drag car, keep the live driver's manual setting.
+__declspec(naked) void RestoreDragTransmission() {
+    __asm {
+        cmp active, 0
+        je native
+        cmp byte ptr ds:[0078A344h], 0
+        je native
+        cmp dword ptr [edi+10h], 2
+        jb native
+        movsx ecx, byte ptr [edi+23h]
+    native:
+        push 00461520h
+        ret
+    }
 }
 
 void __stdcall DestroyPlayer(void* player) {
@@ -363,6 +383,7 @@ bool InstallFourPlayersRace(PadLog log) {
         {0x421FC7, 0x422A70, MakeCars}, {0x421FCD, 0x4222A0, MakePlayers},
         {0x422316, 0x42B0D0, NativePlayer}, {0x422363, 0x42B0D0, NativePlayer},
         {0x422271, 0x42BB60, DestroyPlayer},
+        {0x46032D, 0x461520, RestoreDragTransmission},
     };
     for (const auto& hook : calls) {
         if (At<BYTE>(hook.site) != 0xE8 ||

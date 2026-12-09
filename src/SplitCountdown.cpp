@@ -104,6 +104,32 @@ __declspec(naked) void QuadrantRpmWidth() {
     }
 }
 
+// Drag uses a separate gauge update with the same width calculation.
+// EBP is the gauge controller here and [esp+48h] holds the displayed RPM.
+__declspec(naked) void QuadrantDragRpmWidth() {
+    __asm {
+        pushad
+        lea eax, [esp+20h]
+        lea ecx, [eax+14h]
+        push ecx
+        push [edi+4]
+        push [eax+48h]
+        push [eax+18h]
+        push ebp
+        call SetQuadrantRpmWidth
+        add esp, 20
+        test al, al
+        popad
+        jz stock
+        push 04A4C16h
+        ret
+    stock:
+        fld dword ptr ds:[006CCD2Ch]
+        push 04A4BF2h
+        ret
+    }
+}
+
 void __cdecl DrawLocalMapMarkers(BYTE* map, void* view, void* transform, void* sprites, int heading) {
     const auto mode = *reinterpret_cast<const int*>(map + 0xC4);
     const auto settings = reinterpret_cast<const BYTE*>(0x737874 + mode * 0x3C);
@@ -384,12 +410,14 @@ bool InstallFourPlayerHud(PadLog log) {
         return false;
     }
     auto rpm = reinterpret_cast<BYTE*>(0x4A1097);
+    auto dragRpm = reinterpret_cast<BYTE*>(0x4A4BEC);
     auto markers = reinterpret_cast<BYTE*>(0x58EC9B);
     auto gap = reinterpret_cast<BYTE*>(0x4A2E50);
     auto driftGap = reinterpret_cast<BYTE*>(0x4A2DF2);
     const BYTE originalRpm[] = {0xD9, 0x05, 0x2C, 0xCD, 0x6C, 0x00};
     const BYTE originalMarkers[] = {0x83, 0xF9, 0x02, 0x0F, 0x85, 0xDE, 0x01, 0x00, 0x00};
     if (std::memcmp(rpm, originalRpm, sizeof originalRpm) ||
+        std::memcmp(dragRpm, originalRpm, sizeof originalRpm) ||
         std::memcmp(markers, originalMarkers, sizeof originalMarkers)) {
         log("Four-player HUD: incompatible gauge or minimap renderer");
         return false;
@@ -403,7 +431,8 @@ bool InstallFourPlayerHud(PadLog log) {
     }
     struct PatchRange { BYTE* address; size_t size; DWORD protection; };
     PatchRange ranges[] = {{page, 0x1000}, {name, sizeof originalName}, {overlay, 5},
-                           {rpm, sizeof originalRpm}, {markers, sizeof originalMarkers},
+                           {rpm, sizeof originalRpm}, {dragRpm, sizeof originalRpm},
+                           {markers, sizeof originalMarkers},
                            {gap, sizeof originalGap}, {driftGap, sizeof originalDriftGap}};
     size_t writable = 0;
     for (auto& range : ranges) {
@@ -422,6 +451,7 @@ bool InstallFourPlayerHud(PadLog log) {
         branch(name, sizeof originalName, 0xE8, reinterpret_cast<uintptr_t>(HudRacerName));
         branch(overlay, 5, 0xE8, reinterpret_cast<uintptr_t>(DrawHudAndExtraMaps));
         branch(rpm, sizeof originalRpm, 0xE9, reinterpret_cast<uintptr_t>(QuadrantRpmWidth));
+        branch(dragRpm, sizeof originalRpm, 0xE9, reinterpret_cast<uintptr_t>(QuadrantDragRpmWidth));
         branch(markers, sizeof originalMarkers, 0xE9, reinterpret_cast<uintptr_t>(LocalMapMarkers));
         branch(gap, sizeof originalGap, 0xE9, reinterpret_cast<uintptr_t>(HudRaceGap));
         branch(driftGap, sizeof originalDriftGap, 0xE9, reinterpret_cast<uintptr_t>(HudDriftGap));
