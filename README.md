@@ -20,6 +20,8 @@ Disable XtendedInput while using this mod. To restore the game's original contro
 
 Player 1 races in the top half and Player 2 in the bottom half. Each player sees the starting countdown in their own view. The chase camera keeps the car at a scale similar to single-player races. The player who pauses controls the menu until the race resumes or ends.
 
+In two-player **Circuit**, **Sprint**, and **Drag**, use **AI Opponents** in the race options to add up to two computer drivers. **Opponent Skill** uses the same difficulty levels as Quick Race. The AI uses the leading human driver's progress to adjust its pace.
+
 ### Three- and four-player races
 
 ![Four players on the starting grid in Sprint](docs/media/four-player-sprint.webp)
