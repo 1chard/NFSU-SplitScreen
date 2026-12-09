@@ -1,13 +1,14 @@
 #include "SplitRace.h"
 #include "SplitMenu.h"
+#include "FourPlayersRace.h"
 #include <windows.h>
-#include <climits>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 
 namespace {
-constexpr int maxOpponents = 2;
+constexpr int gridCapacity = 4;
 constexpr int raceEntrySize = 0x750;
 constexpr unsigned left = 0x9120409E, right = 0xB5971BF1;
 using ChangeOption = void (__thiscall*)(BYTE*, unsigned);
@@ -20,13 +21,21 @@ struct RaceOptions {
 RaceOptions circuit{3, 0}, sprint{2, 0}, drag{2, 0};
 
 RaceOptions* SplitOptions() {
-    if (*reinterpret_cast<const int*>(0x777B4C) != 4 || SelectedSplitPlayers() != 2) return nullptr;
+    if (*reinterpret_cast<const int*>(0x777B4C) != 4) return nullptr;
     switch (*reinterpret_cast<const int*>(0x777CC8)) {
     case 0: return &circuit;
     case 1: return &sprint;
     case 5: return &drag;
     default: return nullptr;
     }
+}
+
+int OpponentLimit() {
+    return gridCapacity - static_cast<int>(SelectedSplitPlayers());
+}
+
+int ChosenOpponents(const RaceOptions& options) {
+    return (std::min)(options.opponents, OpponentLimit());
 }
 
 void ShowOptionRow(BYTE* screen, unsigned row, ChangeOption change) {
@@ -56,13 +65,14 @@ void DrawOpponents(BYTE* screen, const RaceOptions& options) {
     char object[24];
     const char* const values[] = {"0", "1", "2"};
     sprintf_s(object, "Option%uData", options.opponentRow);
-    SetOptionText(*reinterpret_cast<const char**>(screen + 0x0C), object, values[options.opponents]);
+    SetOptionText(*reinterpret_cast<const char**>(screen + 0x0C), object, values[ChosenOpponents(options)]);
 }
 
 void __fastcall ChangeOpponents(BYTE* screen, void*, unsigned message) {
     auto* options = SplitOptions();
-    if (!options || (message != left && message != right)) return;
-    options->opponents = (options->opponents + (message == right ? 1 : maxOpponents)) % (maxOpponents + 1);
+    const int limit = OpponentLimit();
+    if (!options || !limit || (message != left && message != right)) return;
+    options->opponents = (ChosenOpponents(*options) + (message == right ? 1 : limit)) % (limit + 1);
     DrawOpponents(screen, *options);
 }
 
@@ -75,6 +85,7 @@ void __cdecl AddOpponentOptions(BYTE* screen) {
     sprintf_s(object, "Option%uTextString", row);
     SetOptionText(*reinterpret_cast<const char**>(screen + 0x0C), object, "Opponents:");
     DrawOpponents(screen, *options);
+    if (!OpponentLimit()) return;
 
     // Use the Quick Race difficulty callback and the active race's native settings.
     const unsigned difficultyRow = row + 1;
@@ -99,7 +110,7 @@ __declspec(naked) void OptionsReady() {
 
 int __cdecl OpponentCount(int stock) {
     if (*reinterpret_cast<const int*>(0x78A320) == 2) {
-        if (const auto* options = SplitOptions()) return options->opponents;
+        if (const auto* options = SplitOptions()) return ChosenOpponents(*options);
     }
     return stock;
 }
@@ -132,20 +143,43 @@ __declspec(naked) void SetDragOpponentCount() {
     }
 }
 
-int __cdecl OpponentPaceThreshold(int stock) {
-    return SplitOptions() && *reinterpret_cast<const int*>(0x78A324) > 0 ? INT_MAX : stock;
+int RacePosition(const BYTE* player) {
+    const auto* car = player ? *reinterpret_cast<const BYTE* const*>(player + 4) : nullptr;
+    const auto* racer = car ? *reinterpret_cast<const BYTE* const*>(car + 0x1C) : nullptr;
+    const int position = racer ? static_cast<int8_t>(racer[0xA]) : 0;
+    return position > 0 ? position : gridCapacity + 1;
 }
 
-// The two-player AI update already has the leading human in ECX here.
-// Bot positions above the threshold would switch to the trailing human.
+const BYTE* __cdecl OpponentPaceLeader(const BYTE* leader) {
+    if (!SplitOptions() || *reinterpret_cast<const int*>(0x78A324) <= 0) return nullptr;
+    if (!FourPlayersActive()) return leader;
+
+    int best = RacePosition(leader);
+    for (unsigned seat = 2; seat < SelectedSplitPlayers(); ++seat) {
+        const auto* player = static_cast<const BYTE*>(FourPlayerAt(seat));
+        const int place = RacePosition(player);
+        if (place < best) {
+            leader = player;
+            best = place;
+        }
+    }
+    return leader;
+}
+
+// ECX holds the leader of the first pair. Extend that comparison to the
+// extra seats and suppress the branch that selects the trailing human.
 __declspec(naked) void KeepOpponentsWithLeader() {
     __asm {
         pushfd
         pushad
-        push eax
-        call OpponentPaceThreshold
+        push ecx
+        call OpponentPaceLeader
         add esp, 4
-        mov [esp+1Ch], eax
+        test eax, eax
+        jz stock
+        mov [esp+18h], eax
+        mov dword ptr [esp+1Ch], 7FFFFFFFh
+    stock:
         popad
         popfd
         mov edx, ecx
@@ -154,14 +188,32 @@ __declspec(naked) void KeepOpponentsWithLeader() {
     }
 }
 
+// The game's gain array has two entries. An extra local uses unit gain.
+__declspec(naked) void LoadPaceGain() {
+    __asm {
+        pushfd
+        cmp ecx, 2
+        jb stock
+        cmp dword ptr ds:[00777B4Ch], 4
+        jne stock
+        fld1
+        popfd
+        ret
+    stock:
+        fld dword ptr [ecx*4+0078A404h]
+        popfd
+        ret
+    }
+}
+
 void __cdecl FinishOpponentGrid() {
     const auto* options = SplitOptions();
     if (!options || *reinterpret_cast<const int*>(0x78A320) != 2) return;
     const int opponents = *reinterpret_cast<const int*>(0x78A324);
-    if (opponents < 1 || opponents > maxOpponents) return;
+    if (opponents < 1 || opponents > OpponentLimit()) return;
 
     auto* entries = *reinterpret_cast<BYTE**>(0x78A418);
-    const int total = 2 + opponents;
+    const int total = static_cast<int>(SelectedSplitPlayers()) + opponents;
     if (!entries || *reinterpret_cast<const int*>(0x78A41C) < total) return;
     const auto hash = reinterpret_cast<unsigned (__cdecl*)(const char*, ...)>(0x4F42F0);
 
@@ -232,6 +284,7 @@ bool WritePatch(const Patch& patch, bool install) {
 bool InstallSplitOpponents(PadLog log) {
     const Patch patches[] = {
         {0x44BEAC, "\x8B\xD1\x8B\x4C\x24\x10", 6, 0xE8, KeepOpponentsWithLeader},
+        {0x44BED9, "\xD9\x04\x8D\x04\xA4\x78\x00", 7, 0xE8, LoadPaceGain},
         {0x4B4A1B, "\xC7\x05\x24\xA3\x78\x00\x00\x00\x00\x00", 10, 0xE8, SetOpponentCount},
         {0x4B4C6B, "\xC7\x05\x24\xA3\x78\x00\x00\x00\x00\x00", 10, 0xE8, SetOpponentCount},
         {0x4B5600, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetDragOpponentCount},
