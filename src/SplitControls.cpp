@@ -18,11 +18,46 @@ ControlState current[4], previous[4], idle;
 bool active;
 int extraPauseOwner = -1;
 SplitPauseInput pauseInput;
+struct {
+    WORD held[4]{};
+    bool sampled = false, skipQueued = false;
+} lineupInput;
 
-const int* SplitCoordinator() {
+int* SplitCoordinator() {
     if (*reinterpret_cast<const int*>(0x77A920) != 6 ||
         *reinterpret_cast<const int*>(0x78A320) != 2) return nullptr;
-    return *reinterpret_cast<const int* const*>(0x7361F0);
+    return *reinterpret_cast<int* const*>(0x7361F0);
+}
+
+bool GameFocused() {
+    DWORD foreground = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
+    return foreground == GetCurrentProcessId();
+}
+
+void QueueRaceEvent(int* race, int event, int argument) {
+    reinterpret_cast<void (__stdcall*)(int*, int, int)>(0x421C00)(race, event, argument);
+}
+
+void SampleLineup(int* race) {
+    if (!GameFocused() || !*reinterpret_cast<const int*>(0x736378)) {
+        lineupInput.sampled = false;
+        return;
+    }
+    bool pressed = false;
+    for (unsigned seat = 2; seat < SelectedSplitPlayers(); ++seat) {
+        XINPUT_STATE pad{};
+        ReadSplitPad(seat, &pad);
+        const WORD buttons = pad.Gamepad.wButtons & (XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_START);
+        pressed |= lineupInput.sampled && (buttons & ~lineupInput.held[seat]);
+        lineupInput.held[seat] = buttons;
+    }
+    lineupInput.sampled = true;
+    if (pressed && !lineupInput.skipQueued) {
+        // The intro frontend queues event 4 (0x4959BC) to start the countdown.
+        QueueRaceEvent(race, 4, 0);
+        lineupInput.skipQueued = true;
+    }
 }
 
 int PauseOwner(const int* race) {
@@ -79,9 +114,7 @@ void Sample(int owner) {
         present[i] = ReadSplitPad(i, &raw[i]);
         if (!present[i] && keyboardSeat < 0) keyboardSeat = i;
     }
-    DWORD foreground = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
-    bool focused = foreground == GetCurrentProcessId();
+    const bool focused = GameFocused();
     const int joinedKeyboard = SplitKeyboardSeat();
     if (joinedKeyboard != -2) keyboardSeat = joinedKeyboard;
     camera_begin_input(focused && owner < 0, keyboardSeat);
@@ -92,7 +125,14 @@ void Sample(int owner) {
         bool cameraActive = focused && owner < 0;
         auto stick = i < 2 ? camera_stick : FourPlayerCameraStick;
         stick(i, cameraActive ? raw[i].Gamepad.sThumbRX : 0, cameraActive ? raw[i].Gamepad.sThumbRY : 0);
-        if (poll && i >= 2 && present[i]) MapExtraPad(i, raw[i]);
+        if (poll && i >= 2 && present[i]) {
+            // A button held through the cutscene must be released before it
+            // can trigger a driving action or pause on the countdown.
+            auto& buttons = raw[i].Gamepad.wButtons;
+            lineupInput.held[i] &= buttons;
+            buttons &= ~lineupInput.held[i];
+            MapExtraPad(i, raw[i]);
+        }
     }
     // Only consume records on frames where the original poll updated them.
     if (poll)
@@ -114,6 +154,11 @@ void Sample(int owner) {
 
 ControlState* __cdecl Route(ControlState* stock, int port, ControlState** old) {
     auto race = SplitCoordinator();
+    if (port == 0) {
+        if (!race) lineupInput = {};
+        else if (*race == 3 && FourPlayersActive()) SampleLineup(race);
+        else lineupInput.sampled = lineupInput.skipQueued = false;
+    }
     if (!race || (*race != 4 && *race != 7 && *race != 11)) {
         if (active) {
             camera_end_input();
@@ -156,7 +201,7 @@ void __stdcall QueuePause(int* race, int event, int port) {
         extraPauseOwner = port >= 2 ? port : -1;
         port &= 1;
     }
-    reinterpret_cast<void (__stdcall*)(int*, int, int)>(0x421C00)(race, event, port);
+    QueueRaceEvent(race, event, port);
 }
 
 __declspec(naked) void ReadMappedPort() {
