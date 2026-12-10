@@ -22,6 +22,8 @@ Player 1 races in the top half and Player 2 in the bottom half. Each player sees
 
 In **Circuit**, **Sprint**, and **Drag**, the split-screen grid has four spots. Use **Opponents** to add up to two computer drivers with two local players, or one with three local players. With four local players, **Opponents** is fixed at zero. **Opponent Skill** uses the same difficulty levels as Quick Race. The AI uses the leading human driver's progress to adjust its pace.
 
+In single-player **Quick Race**, set **Opponents** in **Mode Options**. Circuit, Sprint, Drag, and Drift allow zero to three opponents and default to three. Lap Knockout allows one to three opponents and runs one lap per opponent.
+
 ### Three- and four-player races
 
 ![Four players on the starting grid in Sprint](docs/media/four-player-sprint.webp)

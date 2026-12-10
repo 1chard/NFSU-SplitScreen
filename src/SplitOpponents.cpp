@@ -9,6 +9,7 @@
 
 namespace {
 constexpr int gridCapacity = 4;
+constexpr int quickRace = 2, splitScreen = 4;
 constexpr int raceEntrySize = 0x750;
 constexpr unsigned left = 0x9120409E, right = 0xB5971BF1;
 using ChangeOption = void (__thiscall*)(BYTE*, unsigned);
@@ -17,11 +18,30 @@ PadLog logger;
 struct RaceOptions {
     unsigned opponentRow;
     int opponents;
+    int minimum = 0;
 };
 RaceOptions circuit{3, 0}, sprint{2, 0}, drag{2, 0};
+RaceOptions quickCircuit{5, 3}, quickSprint{4, 3}, quickKnockout{4, 3, 1},
+    quickDrag{3, 3}, quickDrift{3, 3};
+
+bool InQuickRace() {
+    return *reinterpret_cast<const int*>(0x777B4C) == quickRace;
+}
+
+RaceOptions* QuickOptions() {
+    if (!InQuickRace()) return nullptr;
+    switch (*reinterpret_cast<const int*>(0x777CC8)) {
+    case 0: return &quickCircuit;
+    case 1: return &quickSprint;
+    case 2: return &quickKnockout;
+    case 5: return &quickDrag;
+    case 6: return &quickDrift;
+    default: return nullptr;
+    }
+}
 
 RaceOptions* SplitOptions() {
-    if (*reinterpret_cast<const int*>(0x777B4C) != 4) return nullptr;
+    if (*reinterpret_cast<const int*>(0x777B4C) != splitScreen) return nullptr;
     switch (*reinterpret_cast<const int*>(0x777CC8)) {
     case 0: return &circuit;
     case 1: return &sprint;
@@ -30,8 +50,12 @@ RaceOptions* SplitOptions() {
     }
 }
 
+RaceOptions* MenuOptions() {
+    return InQuickRace() ? QuickOptions() : SplitOptions();
+}
+
 int OpponentLimit() {
-    return gridCapacity - static_cast<int>(SelectedSplitPlayers());
+    return gridCapacity - (InQuickRace() ? 1 : static_cast<int>(SelectedSplitPlayers()));
 }
 
 int ChosenOpponents(const RaceOptions& options) {
@@ -61,31 +85,198 @@ void SetOptionText(const char* package, const char* object, const char* value) {
     }
 }
 
+BYTE* OptionPackage(const char* name) {
+    BYTE* package;
+    __asm {
+        mov eax, name
+        mov edx, 004F65D0h
+        call edx
+        mov package, eax
+    }
+    return package;
+}
+
+BYTE* FindOptionObject(BYTE* package, unsigned hash) {
+    if (!package) return nullptr;
+    BYTE* object;
+    __asm {
+        mov edx, package
+        mov ecx, hash
+        mov eax, 004FFB70h
+        call eax
+        mov object, eax
+    }
+    return object;
+}
+
+BYTE* OptionState(const BYTE* object) {
+    return object ? *reinterpret_cast<BYTE* const*>(object + 0x2C) : nullptr;
+}
+
+constexpr int circuitRows = 5;
+// FEng object hashes are computed from uppercase names.
+constexpr const char* rowObjects[] = {
+    "OPTION%uTEXTSTRING", "OPTION%uDATA", "OPTION%u_ARROW_L", "OPTION%u_ARROW_R",
+    "OPTION%u_ARROW_L_BUTTON", "OPTION%u_ARROW_R_BUTTON", "OPTION%uTEXT",
+    "HIGHLIGHTBACK%u", "HIGHLIGHT%u",
+};
+constexpr auto rowObjectCount = sizeof(rowObjects) / sizeof(*rowObjects);
+
+struct RowPlacement {
+    BYTE* object;
+    float originalY;
+    float y;
+};
+struct {
+    BYTE* owner;
+    BYTE* package;
+    RowPlacement rows[circuitRows][rowObjectCount];
+} circuitLayout;
+
+void MoveOption(BYTE* object, float y, const float* x = nullptr) {
+    auto* state = OptionState(object);
+    if (!state) return;
+    auto* position = reinterpret_cast<float*>(state + 0x1C);
+    if (position[1] == y && (!x || position[0] == *x)) return;
+    if (x) position[0] = *x;
+    position[1] = y;
+    *reinterpret_cast<unsigned*>(object + 0x1C) |= 0x400000;
+}
+
+void ApplyCircuitLayout() {
+    for (int row = 0; row < circuitRows; ++row) {
+        for (size_t column = 0; column < rowObjectCount; ++column) {
+            const auto& item = circuitLayout.rows[row][column];
+            const auto* reference = row == circuitRows - 1 && column < 2
+                ? OptionState(circuitLayout.rows[row - 1][column].object) : nullptr;
+            const auto* x = reference ? reinterpret_cast<const float*>(reference + 0x1C) : nullptr;
+            MoveOption(item.object, item.y, x);
+        }
+    }
+}
+
+void OpenCircuitLayout(BYTE* screen, const char* name) {
+    auto* package = OptionPackage(name);
+    const auto* first = OptionState(FindOptionObject(package, 0x87595C3E)); // Option1_Arrow_L
+    const auto* accept = OptionState(FindOptionObject(package, 0x203C4AD7)); // Accept highlight
+    if (!first || !accept) return;
+    const float top = *reinterpret_cast<const float*>(first + 0x20);
+    const float spacing = (*reinterpret_cast<const float*>(accept + 0x20) - top) / circuitRows;
+
+    circuitLayout.owner = screen;
+    circuitLayout.package = package;
+    // Native arrow centers in the PC package. Preserve sub-row offsets for
+    // the hitboxes and arrow effects while distributing the visible rows.
+    constexpr float stockCenters[] = {-27.0f, 12.0f, 55.0f, 97.0f, 131.0f};
+    const auto hash = reinterpret_cast<unsigned (__cdecl*)(const char*, ...)>(0x4F42F0);
+    for (int row = 0; row < circuitRows; ++row) {
+        const float center = top + row * spacing;
+        for (size_t column = 0; column < rowObjectCount; ++column) {
+            auto* object = FindOptionObject(package, hash(rowObjects[column], static_cast<unsigned>(row + 1)));
+            const auto* state = OptionState(object);
+            if (!state) continue;
+            const float originalY = *reinterpret_cast<const float*>(state + 0x20);
+            const float y = column < 2 ? center - 12.0f : center + originalY - stockCenters[row];
+            circuitLayout.rows[row][column] = {object, originalY, y};
+        }
+    }
+
+    // The fifth row's native text is transparent and uses vertical centering.
+    for (size_t column = 0; column < 2; ++column) {
+        const auto* source = circuitLayout.rows[3][column].object;
+        auto* target = circuitLayout.rows[4][column].object;
+        if (!source || !target || source[0x18] != 2 || target[0x18] != 2) continue;
+        std::memcpy(OptionState(target) + 0x34, OptionState(source) + 0x34, 4 * sizeof(float));
+        *reinterpret_cast<unsigned*>(target + 0x68) = *reinterpret_cast<const unsigned*>(source + 0x68);
+    }
+    ApplyCircuitLayout();
+}
+
+void __cdecl CloseCircuitLayout(BYTE* screen) {
+    if (circuitLayout.owner != screen) return;
+    if (OptionPackage(*reinterpret_cast<const char**>(screen + 0x0C)) == circuitLayout.package) {
+        for (const auto& row : circuitLayout.rows)
+            for (const auto& item : row) MoveOption(item.object, item.originalY);
+    }
+    circuitLayout = {};
+}
+
+__declspec(naked) void OptionsClosing() {
+    __asm {
+        pushfd
+        pushad
+        push ecx
+        call CloseCircuitLayout
+        add esp, 4
+        popad
+        popfd
+        mov dword ptr [ecx], 006C5DCCh
+        push 004B8046h
+        ret
+    }
+}
+
 void DrawOpponents(BYTE* screen, const RaceOptions& options) {
     char object[24];
-    const char* const values[] = {"0", "1", "2"};
+    const char* const values[] = {"0", "1", "2", "3"};
     sprintf_s(object, "Option%uData", options.opponentRow);
     SetOptionText(*reinterpret_cast<const char**>(screen + 0x0C), object, values[ChosenOpponents(options)]);
 }
 
 void __fastcall ChangeOpponents(BYTE* screen, void*, unsigned message) {
-    auto* options = SplitOptions();
+    auto* options = MenuOptions();
     const int limit = OpponentLimit();
     if (!options || !limit || (message != left && message != right)) return;
-    options->opponents = (ChosenOpponents(*options) + (message == right ? 1 : limit)) % (limit + 1);
+    const int choices = limit - options->minimum + 1;
+    const int offset = ChosenOpponents(*options) - options->minimum;
+    options->opponents = options->minimum + (offset + (message == right ? 1 : choices - 1)) % choices;
     DrawOpponents(screen, *options);
 }
 
+void __stdcall UpdateOptionArrows(BYTE* screen) {
+    // Focus animations can restore the positions authored in the package.
+    if (circuitLayout.owner == screen) ApplyCircuitLayout();
+    reinterpret_cast<void (__stdcall*)(BYTE*)>(0x4B8C30)(screen);
+    if (QuickOptions() != &quickCircuit) return;
+    // The PC menu polls mouse hits for its first four rows only.
+    if (!*reinterpret_cast<const BYTE*>(0x7064B2)) return;
+    auto* package = OptionPackage(*reinterpret_cast<const char**>(screen + 0x0C));
+    const float x = static_cast<float>(*reinterpret_cast<const int*>(0x70649C) - 320);
+    const float y = static_cast<float>(*reinterpret_cast<const int*>(0x7064A0) - 240);
+    const unsigned hashes[] = {0xEB82A99D, 0x750DA6E3}; // Option5's left and right buttons
+    const unsigned actions[] = {left, right};
+    for (int i = 0; i < 2; ++i) {
+        auto* button = FindOptionObject(package, hashes[i]);
+        if (!button || (button[0x1C] & 1)) continue;
+        bool hit;
+        __asm {
+            push y
+            push x
+            mov ecx, button
+            mov eax, 004F7660h
+            call eax
+            add esp, 8
+            mov hit, al
+        }
+        if (hit) {
+            ChangeOpponents(screen, nullptr, actions[i]);
+            break;
+        }
+    }
+}
+
 void __cdecl AddOpponentOptions(BYTE* screen) {
-    auto* options = SplitOptions();
+    auto* options = MenuOptions();
     if (!options) return;
     const unsigned row = options->opponentRow;
     ShowOptionRow(screen, row, reinterpret_cast<ChangeOption>(&ChangeOpponents));
     char object[24];
     sprintf_s(object, "Option%uTextString", row);
-    SetOptionText(*reinterpret_cast<const char**>(screen + 0x0C), object, "Opponents:");
+    const auto* package = *reinterpret_cast<const char**>(screen + 0x0C);
+    if (options == &quickCircuit) OpenCircuitLayout(screen, package);
+    SetOptionText(package, object, "Opponents:");
     DrawOpponents(screen, *options);
-    if (!OpponentLimit()) return;
+    if (InQuickRace() || !OpponentLimit()) return;
 
     // Use the Quick Race difficulty callback and the active race's native settings.
     const unsigned difficultyRow = row + 1;
@@ -109,7 +300,10 @@ __declspec(naked) void OptionsReady() {
 }
 
 int __cdecl OpponentCount(int stock) {
-    if (*reinterpret_cast<const int*>(0x78A320) == 2) {
+    const int locals = *reinterpret_cast<const int*>(0x78A320);
+    if (locals == 1) {
+        if (const auto* options = QuickOptions()) return options->opponents;
+    } else if (locals == 2) {
         if (const auto* options = SplitOptions()) return ChosenOpponents(*options);
     }
     return stock;
@@ -129,7 +323,7 @@ __declspec(naked) void SetOpponentCount() {
     }
 }
 
-__declspec(naked) void SetDragOpponentCount() {
+__declspec(naked) void SetComputedOpponentCount() {
     __asm {
         pushfd
         pushad
@@ -138,6 +332,24 @@ __declspec(naked) void SetDragOpponentCount() {
         add esp, 4
         mov ds:[0078A324h], eax
         popad
+        popfd
+        ret
+    }
+}
+
+// Lap Knockout eliminates one driver each lap until only the winner remains.
+__declspec(naked) void SetKnockoutLaps() {
+    __asm {
+        pushfd
+        push edx
+        cmp dword ptr ds:[00777B4Ch], 2
+        jne writeLaps
+        cmp dword ptr ds:[0078A320h], 1
+        jne writeLaps
+        mov edx, ds:[0078A324h]
+    writeLaps:
+        mov ds:[0078A31Ch], edx
+        pop edx
         popfd
         ret
     }
@@ -206,19 +418,9 @@ __declspec(naked) void LoadPaceGain() {
     }
 }
 
-void __cdecl FinishOpponentGrid() {
-    const auto* options = SplitOptions();
-    if (!options || *reinterpret_cast<const int*>(0x78A320) != 2) return;
-    const int opponents = *reinterpret_cast<const int*>(0x78A324);
-    if (opponents < 1 || opponents > OpponentLimit()) return;
-
-    auto* entries = *reinterpret_cast<BYTE**>(0x78A418);
-    const int total = static_cast<int>(SelectedSplitPlayers()) + opponents;
-    if (!entries || *reinterpret_cast<const int*>(0x78A41C) < total) return;
-    const auto hash = reinterpret_cast<unsigned (__cdecl*)(const char*, ...)>(0x4F42F0);
-
-    // The two-player shuffle can reuse a grid position. Preserve the valid
-    // positions and give any overlapping entries the unoccupied positions.
+void FillGridPositions(BYTE* entries, int total) {
+    // Preserve valid positions after the native shuffle and fill in the gaps
+    // left by duplicate positions or by shrinking the Quick Race grid.
     unsigned occupied = 0;
     for (int i = 0; i < total; ++i) {
         BYTE* entry = entries + i * raceEntrySize;
@@ -228,17 +430,35 @@ void __cdecl FinishOpponentGrid() {
         } else {
             entry[3] = 0;
         }
-        if (*reinterpret_cast<const int*>(entry + 4) == 2) {
-            // Preset and generated AI rides use different texture setup paths.
-            *reinterpret_cast<unsigned*>(entry + 0x454) = hash("DUMMY_SKIN%d", i + 1);
-            *reinterpret_cast<unsigned*>(entry + 0x458) = hash("DUMMY_WHEEL%d", i + 1);
-        }
     }
     for (int i = 0, spot = 1; i < total; ++i) {
         auto& position = entries[i * raceEntrySize + 3];
         if (position) continue;
         while (occupied & (1u << spot)) ++spot;
         position = static_cast<BYTE>(spot++);
+    }
+}
+
+void __cdecl FinishOpponentGrid() {
+    const int locals = *reinterpret_cast<const int*>(0x78A320);
+    const bool split = locals == 2 && SplitOptions();
+    if (!split && (locals != 1 || !QuickOptions())) return;
+    const int opponents = *reinterpret_cast<const int*>(0x78A324);
+    if (opponents < (split ? 1 : 0) || opponents > OpponentLimit()) return;
+
+    auto* entries = *reinterpret_cast<BYTE**>(0x78A418);
+    const int total = (split ? static_cast<int>(SelectedSplitPlayers()) : locals) + opponents;
+    if (!entries || *reinterpret_cast<const int*>(0x78A41C) < total) return;
+    FillGridPositions(entries, total);
+    if (!split) return;
+
+    const auto hash = reinterpret_cast<unsigned (__cdecl*)(const char*, ...)>(0x4F42F0);
+    for (int i = 0; i < total; ++i) {
+        auto* entry = entries + i * raceEntrySize;
+        if (*reinterpret_cast<const int*>(entry + 4) != 2) continue;
+        // Preset and generated AI rides use different texture setup paths.
+        *reinterpret_cast<unsigned*>(entry + 0x454) = hash("DUMMY_SKIN%d", i + 1);
+        *reinterpret_cast<unsigned*>(entry + 0x458) = hash("DUMMY_WHEEL%d", i + 1);
     }
     logger("Split race: prepared %d AI opponents", opponents);
 }
@@ -285,10 +505,18 @@ bool InstallSplitOpponents(PadLog log) {
     const Patch patches[] = {
         {0x44BEAC, "\x8B\xD1\x8B\x4C\x24\x10", 6, 0xE8, KeepOpponentsWithLeader},
         {0x44BED9, "\xD9\x04\x8D\x04\xA4\x78\x00", 7, 0xE8, LoadPaceGain},
+        {0x4B4A13, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetComputedOpponentCount},
         {0x4B4A1B, "\xC7\x05\x24\xA3\x78\x00\x00\x00\x00\x00", 10, 0xE8, SetOpponentCount},
+        {0x4B4C63, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetComputedOpponentCount},
         {0x4B4C6B, "\xC7\x05\x24\xA3\x78\x00\x00\x00\x00\x00", 10, 0xE8, SetOpponentCount},
-        {0x4B5600, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetDragOpponentCount},
+        {0x4B4E93, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetComputedOpponentCount},
+        {0x4B4F05, "\x89\x15\x1C\xA3\x78\x00", 6, 0xE8, SetKnockoutLaps},
+        {0x4B55F4, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetComputedOpponentCount},
+        {0x4B5600, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetComputedOpponentCount},
+        {0x4B59EA, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetComputedOpponentCount},
         {0x4B5C61, "\x8B\x3D\xC8\x7C\x77\x00", 6, 0xE8, GridReady},
+        {0x4B8040, "\xC7\x01\xCC\x5D\x6C\x00", 6, 0xE9, OptionsClosing},
+        {0x4B813F, "\xE8\xEC\x0A\x00\x00", 5, 0xE8, reinterpret_cast<void(*)()>(&UpdateOptionArrows)},
         {0x4B8A27, "\x8B\x44\x24\x60\x83\xC0\x50", 7, 0xE9, OptionsReady},
     };
     for (const auto& patch : patches) {
