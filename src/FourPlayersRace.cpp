@@ -56,8 +56,8 @@ template<size_t N> void Bind(const uint (&sites)[N], uint native, const void* re
 }
 
 void MakeBindings() {
-    // The main FE overlay pass at 0x409EC2 belongs to Widescreen Fix.
-    // Leave both count reads and its matching inOrder read on the legacy two-seat mirror.
+    // The Widescreen Fix overlay and the native AI pace update still use
+    // the two-seat mirror. SplitOpponents handles the additional AI targets.
     static constexpr uint seat[] = {
         0x424F13, 0x429B4F, 0x42B23C, 0x42BC7D, 0x430C76, 0x44A8F2, 0x44BE52, 0x456BCD,
         0x47BB64, 0x47BC65, 0x47BD2D, 0x47BEE4, 0x47C208, 0x47EB52, 0x47EC38, 0x47EC50,
@@ -100,7 +100,7 @@ void MakeBindings() {
         0x42BC58, 0x42BC6C, 0x42D935, 0x42DB05, 0x42DB5F, 0x42E45F, 0x42E555, 0x42E6CF,
         0x42E74A, 0x42E871, 0x42E8ED, 0x42E91F, 0x42EA2B, 0x42EA49, 0x42EB36, 0x42ECCA,
         0x43099C, 0x4309CA, 0x431192, 0x4311C1, 0x4311ED, 0x434F81, 0x4350AB, 0x435B4D,
-        0x435B93, 0x447784, 0x44779D, 0x44BE37, 0x47BBFA, 0x47BEF0, 0x47C1FB, 0x47EB43,
+        0x435B93, 0x447784, 0x44779D, 0x47BBFA, 0x47BEF0, 0x47C1FB, 0x47EB43,
         0x47EC15, 0x47EFDA, 0x47F00C, 0x47F01F, 0x47F08A, 0x47F193, 0x47F1F6, 0x47F3A9,
         0x47F3E2, 0x47F51A, 0x47F560, 0x47F600, 0x47F666, 0x47F77B, 0x47F79B, 0x47F902,
         0x47F950, 0x47F971, 0x47F9B1, 0x4C1F29, 0x579C96, 0x579CBB, 0x58EBA8,
@@ -215,7 +215,6 @@ void AddExtraEntries() {
         sprintf_s(reinterpret_cast<char*>(spec + 0x73C), 16, "Player %d", seat + 1);
         AddSpec(spec);
     }
-    At<int>(0x78A324) = 0;
     logger("Four players: built %d race entries", EntriesCount());
 }
 
@@ -248,15 +247,21 @@ void __stdcall MakeCars(void* race) {
         if (PrepareFourPlayerViews(seats) && Rebind(true)) {
             active = true;
             raceSeats = seats;
-            // The original two-seat grid shuffle only considers the first pair.
-            for (int i = 0; i < seats; ++i)
-                Entries()[i * kEntrySize + 3] = static_cast<BYTE>(i + 1);
+            // Mixed grids are already assigned by SplitOpponents.
+            if (!At<int>(0x78A324)) {
+                for (int i = 0; i < seats; ++i)
+                    Entries()[i * kEntrySize + 3] = static_cast<BYTE>(i + 1);
+            }
         } else {
             ReleaseFourPlayerViews();
             // Strip only our human specs. Later records may describe traffic.
             std::memmove(Entries() + 2 * kEntrySize, Entries() + seats * kEntrySize,
                          (EntriesCount() - seats) * kEntrySize);
             EntriesCount() -= seats - 2;
+            if (const int opponents = At<int>(0x78A324)) {
+                for (int i = 0; i < 2 + opponents; ++i)
+                    Entries()[i * kEntrySize + 3] = static_cast<BYTE>(i + 1);
+            }
             logger("Four players: could not initialize four views or player tables");
         }
     }
@@ -363,7 +368,7 @@ void __stdcall DestroyPlayer(void* player) {
 extern "C" bool FourPlayersActive() { return active; }
 int ExpandedRaceRosterSize() {
     const int seats = SelectedSplitPlayers();
-    return FourPlayersRequested() && EntriesCount() == seats && HasHumanEntries(seats) ? seats : 0;
+    return FourPlayersRequested() && HasHumanEntries(seats) ? seats : 0;
 }
 extern "C" int FourPlayerCreatingSeat() { return creating; }
 extern "C" void* FourPlayerAt(int seat) {

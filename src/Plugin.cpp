@@ -99,6 +99,7 @@ void Install(HMODULE self) {
         } else {
             Log("Additional split-screen players unavailable on this build");
         }
+        if (!InstallSplitOpponents(Log)) Log("Split-screen opponents unavailable on this build");
         splitModule = self;
         splitReady = true;
     }
