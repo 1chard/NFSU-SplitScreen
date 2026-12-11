@@ -337,6 +337,69 @@ __declspec(naked) void SetComputedOpponentCount() {
     }
 }
 
+bool IsQuickDriftRace() {
+    return QuickOptions() == &quickDrift && *reinterpret_cast<const int*>(0x78A320) == 1;
+}
+
+void __cdecl ShuffleDriftGrid() {
+    // Quick Race Drift rivals only have scores. The car roster has one entry.
+    if (!IsQuickDriftRace()) reinterpret_cast<void (__cdecl*)()>(0x4B4610)();
+}
+
+int __cdecl DriftScoreCount() {
+    return IsQuickDriftRace() ? 1 + *reinterpret_cast<const int*>(0x78A324) : gridCapacity;
+}
+
+// The builder subtracts the number of human records from EDX to get the
+// number of simulated rivals. The reset path then registers those records.
+__declspec(naked) void LoadDriftScoreCountEdx() {
+    __asm {
+        pushfd
+        pushad
+        call DriftScoreCount
+        mov [esp+14h], eax
+        popad
+        popfd
+        ret
+    }
+}
+
+__declspec(naked) void LoadDriftScoreCountEax() {
+    __asm {
+        pushfd
+        pushad
+        call DriftScoreCount
+        mov [esp+1Ch], eax
+        popad
+        popfd
+        ret
+    }
+}
+
+__declspec(naked) void LoadDriftScoreCountEdi() {
+    __asm {
+        pushfd
+        pushad
+        call DriftScoreCount
+        mov [esp], eax
+        popad
+        popfd
+        ret
+    }
+}
+
+__declspec(naked) void ResetDriftScoreCount() {
+    __asm {
+        pushfd
+        pushad
+        call DriftScoreCount
+        mov [ebp-18h], eax
+        popad
+        popfd
+        ret
+    }
+}
+
 // Lap Knockout eliminates one driver each lap until only the winner remains.
 __declspec(naked) void SetKnockoutLaps() {
     __asm {
@@ -442,7 +505,8 @@ void FillGridPositions(BYTE* entries, int total) {
 void __cdecl FinishOpponentGrid() {
     const int locals = *reinterpret_cast<const int*>(0x78A320);
     const bool split = locals == 2 && SplitOptions();
-    if (!split && (locals != 1 || !QuickOptions())) return;
+    const auto* quick = QuickOptions();
+    if (!split && (locals != 1 || !quick || quick == &quickDrift)) return;
     const int opponents = *reinterpret_cast<const int*>(0x78A324);
     if (opponents < (split ? 1 : 0) || opponents > OpponentLimit()) return;
 
@@ -503,8 +567,13 @@ bool WritePatch(const Patch& patch, bool install) {
 
 bool InstallSplitOpponents(PadLog log) {
     const Patch patches[] = {
+        {0x43DDDD, "\xC7\x45\xE8\x04\x00\x00\x00", 7, 0xE8, ResetDriftScoreCount},
+        {0x43E0E8, "\xBA\x04\x00\x00\x00", 5, 0xE8, LoadDriftScoreCountEdx},
         {0x44BEAC, "\x8B\xD1\x8B\x4C\x24\x10", 6, 0xE8, KeepOpponentsWithLeader},
         {0x44BED9, "\xD9\x04\x8D\x04\xA4\x78\x00", 7, 0xE8, LoadPaceGain},
+        {0x497CB8, "\xBF\x04\x00\x00\x00", 5, 0xE8, LoadDriftScoreCountEdi},
+        {0x4A0229, "\xB8\x04\x00\x00\x00", 5, 0xE8, LoadDriftScoreCountEax},
+        {0x4A2CB3, "\xBF\x04\x00\x00\x00", 5, 0xE8, LoadDriftScoreCountEdi},
         {0x4B4A13, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetComputedOpponentCount},
         {0x4B4A1B, "\xC7\x05\x24\xA3\x78\x00\x00\x00\x00\x00", 10, 0xE8, SetOpponentCount},
         {0x4B4C63, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetComputedOpponentCount},
@@ -514,6 +583,7 @@ bool InstallSplitOpponents(PadLog log) {
         {0x4B55F4, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetComputedOpponentCount},
         {0x4B5600, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetComputedOpponentCount},
         {0x4B59EA, "\x89\x0D\x24\xA3\x78\x00", 6, 0xE8, SetComputedOpponentCount},
+        {0x4B5BEC, "\xE8\x1F\xEA\xFF\xFF", 5, 0xE8, ShuffleDriftGrid},
         {0x4B5C61, "\x8B\x3D\xC8\x7C\x77\x00", 6, 0xE8, GridReady},
         {0x4B8040, "\xC7\x01\xCC\x5D\x6C\x00", 6, 0xE9, OptionsClosing},
         {0x4B813F, "\xE8\xEC\x0A\x00\x00", 5, 0xE8, reinterpret_cast<void(*)()>(&UpdateOptionArrows)},
