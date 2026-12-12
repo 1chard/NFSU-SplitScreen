@@ -376,6 +376,20 @@ __declspec(naked) void LoadDriftScoreCountEax() {
     }
 }
 
+// The live scoring loop subtracts the number of cars from ECX, then looks up
+// that many virtual rivals by ID. A rival outside the score table has no record.
+__declspec(naked) void LoadDriftScoreCountEcx() {
+    __asm {
+        pushfd
+        pushad
+        call DriftScoreCount
+        mov [esp+18h], eax
+        popad
+        popfd
+        ret
+    }
+}
+
 __declspec(naked) void LoadDriftScoreCountEdi() {
     __asm {
         pushfd
@@ -569,6 +583,7 @@ bool InstallSplitOpponents(PadLog log) {
     const Patch patches[] = {
         {0x43DDDD, "\xC7\x45\xE8\x04\x00\x00\x00", 7, 0xE8, ResetDriftScoreCount},
         {0x43E0E8, "\xBA\x04\x00\x00\x00", 5, 0xE8, LoadDriftScoreCountEdx},
+        {0x43EC59, "\xB9\x04\x00\x00\x00", 5, 0xE8, LoadDriftScoreCountEcx},
         {0x44BEAC, "\x8B\xD1\x8B\x4C\x24\x10", 6, 0xE8, KeepOpponentsWithLeader},
         {0x44BED9, "\xD9\x04\x8D\x04\xA4\x78\x00", 7, 0xE8, LoadPaceGain},
         {0x497CB8, "\xBF\x04\x00\x00\x00", 5, 0xE8, LoadDriftScoreCountEdi},
